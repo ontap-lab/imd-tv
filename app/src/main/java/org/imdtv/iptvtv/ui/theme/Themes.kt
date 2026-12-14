@@ -45,12 +45,12 @@ fun colorsOf(id: ThemeId, colour: ThemeColour = ThemeColour.DEFAULT, dark: Boole
 }
 
 private fun baseColors(id: ThemeId): ThemeColors = when (id) {
-    // Spec §6A.3: the old blue ~10% darker.
+    // The default guide uses the deep navy and royal blue of the classic Sky+ guide.
     ThemeId.CELESTIAL_GLASS -> ThemeColors(
-        bg = listOf(Color(0xFF0A1753), Color(0xFF1A39A6), Color(0xFF3459CA)),
-        panel = Color(0xF0071040), cell = Color(0x8C3F63CF), cellDim = Color(0x59365ABD),
-        focus = Color(0xFFEEF3FF), onFocus = Color(0xFF0A1753), accent = Color(0xFFE5A00D),
-        text = Color.White, muted = Color(0x9EFFFFFF), vodBg = Color(0xFF0A1440), vodCard = Color(0xFF16245E),
+        bg = listOf(Color(0xFF061B44), Color(0xFF0B2D6B), Color(0xFF123C8C)),
+        panel = Color(0xF0061B44), cell = Color(0xFF123C8C), cellDim = Color(0xFF0D3478),
+        focus = Color(0xFFFFD200), onFocus = Color(0xFF061B44), accent = Color(0xFFFFD200),
+        text = Color.White, muted = Color(0xB3FFFFFF), vodBg = Color(0xFF061B44), vodCard = Color(0xFF0D3478),
     )
     // Spec §6A.4: light top band, dark grid panel (also the selected tab), yellow focus.
     ThemeId.CELESTIAL_PLUS -> ThemeColors(

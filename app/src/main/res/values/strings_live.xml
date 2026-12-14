@@ -111,6 +111,10 @@
     <string name="live_ping_offline">offline</string>
     <string name="live_press_left">"  Hold left for categories  |  Hold right to jump to top"</string>
     <string name="live_press_select">Press SELECT to view</string>
+    <string name="live_shortcut_catchup">Catch Up TV</string>
+    <string name="live_shortcut_planner">Planner</string>
+    <string name="live_shortcut_next_day">+24 Hours</string>
+    <string name="live_shortcut_previous_day">-24 Hours</string>
     <string name="live_rail_favourites">★ Favourites</string>
     <string name="live_rail_move_hint">Up/Down move · OK drop · Back cancel</string>
     <string name="live_rail_recent">Recently watched</string>

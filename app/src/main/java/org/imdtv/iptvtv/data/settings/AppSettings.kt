@@ -18,7 +18,7 @@ fun themeIdOf(stored: String?): ThemeId = ThemeId.entries.find { it.name == stor
  * Glass's dark→light gradient, [liquid] Liquid Glass's backdrop gradient. DEFAULT keeps each theme's own colours.
  */
 enum class ThemeColour(val label: String, @StringRes val labelRes: Int, val glass: List<Long>, val liquid: List<Long>) {
-    DEFAULT("Default", R.string.set_a_colour_default, listOf(0xFF0A1753, 0xFF1A39A6, 0xFF3459CA), listOf(0xFF0FB5BA, 0xFF7A3CF0)),
+    DEFAULT("Default", R.string.set_a_colour_default, listOf(0xFF061B44, 0xFF0B2D6B, 0xFF123C8C), listOf(0xFF0FB5BA, 0xFF7A3CF0)),
     PURPLE("Purple", R.string.set_a_colour_purple, listOf(0xFF22104F, 0xFF4B21A0, 0xFF6E45C8), listOf(0xFF9B3CF0, 0xFFF03C9B)),
     TEAL("Teal", R.string.set_a_colour_teal, listOf(0xFF06323A, 0xFF0D6F7A, 0xFF1C9AA0), listOf(0xFF0FB5BA, 0xFF0F5FBA)),
     GREEN("Green", R.string.set_a_colour_green, listOf(0xFF0A3318, 0xFF1A6E35, 0xFF2F9752), listOf(0xFF2FBF71, 0xFF0F9AB5)),

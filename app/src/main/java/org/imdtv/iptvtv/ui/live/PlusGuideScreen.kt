@@ -3,7 +3,6 @@ package org.imdtv.iptvtv.ui.live
 import androidx.compose.ui.res.stringResource
 import org.imdtv.iptvtv.R
 
-import androidx.compose.ui.draw.clip
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -142,7 +143,7 @@ fun PlusGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen
             Text(stringResource(if (vm.hasChannels.collectAsState().value) R.string.live_all_hidden else R.string.live_no_channels), fontSize = 16.sp,
                 color = Color.White, modifier = Modifier.padding(start = 40.dp, top = 300.dp))
         }
-        // The tabs and grid panel run to both sides and the bottom (user, 2026-11-12).
+        // The tabbed guide runs to both sides and the bottom.
         Column(Modifier.padding(top = 232.dp).fillMaxSize()) {
             CategoryTabs(
                 rail.orEmpty(), entry?.key, tabsFocus,
@@ -153,15 +154,33 @@ fun PlusGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen
                 move = state.railMove,
                 onMove = { d -> state.railMove?.let { vm.moveRail(it.entry, d) } },
                 onMoveEnd = { cancel -> endRailMove(vm, state, rail.orEmpty(), cancel) },
-                modifier = Modifier.fillMaxWidth().height(26.dp),
+                modifier = Modifier.fillMaxWidth().height(26.dp).background(colors.cell),
             )
             // Panel full-bleed, content inside the TV-safe margin (overscan hides the outer edge).
             Column(Modifier.fillMaxSize().background(colors.panel).padding(start = 24.dp, end = 16.dp, top = 4.dp, bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 GuideGrid(vm, state, PLUS_GRID, onFullScreen, onLeftAtStart = toTabs, onUpAtTop = toTabs, modifier = Modifier.weight(1f))
-                Text(stringResource(R.string.live_press_select), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                Row(
+                    Modifier.fillMaxWidth().height(22.dp),
+                    horizontalArrangement = Arrangement.spacedBy(22.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ShortcutBadge(Color(0xFFE53935), stringResource(R.string.live_shortcut_catchup))
+                    ShortcutBadge(Color(0xFF43C66B), stringResource(R.string.live_shortcut_planner))
+                    ShortcutBadge(Color(0xFFFFD200), stringResource(R.string.live_shortcut_next_day))
+                    ShortcutBadge(Color(0xFF4285F4), stringResource(R.string.live_shortcut_previous_day))
+                    Text(stringResource(R.string.live_press_select), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                }
             }
         }
         GuideMenus(vm, state)
+    }
+}
+
+@Composable
+private fun ShortcutBadge(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(color))
+        Text(label, fontSize = 11.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

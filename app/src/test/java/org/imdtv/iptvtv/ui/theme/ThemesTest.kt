@@ -15,7 +15,7 @@ class ThemesTest {
 
     @Test fun liquidGlassNameNowReads() = assertEquals(ThemeId.LIQUID_GLASS, themeIdOf("LIQUID_GLASS"))
 
-    /** The default colour keeps Celestial Glass exactly as it was signed off. */
+    /** The default colour matches the Celestial Glass palette. */
     @Test fun defaultColourKeepsGlass() = assertEquals(colorsOf(ThemeId.CELESTIAL_GLASS), colorsOf(ThemeId.CELESTIAL_GLASS, ThemeColour.DEFAULT))
 
     @Test fun colourChangesGlassAndLiquidBackgrounds() {
@@ -40,7 +40,9 @@ class ThemesTest {
     @Test fun lightIsUnchanged() {
         assertEquals(colorsOf(ThemeId.CELESTIAL_GLASS), colorsOf(ThemeId.CELESTIAL_GLASS, ThemeColour.DEFAULT, dark = false))
         ThemeId.entries.forEach { id -> ThemeColour.entries.forEach { c -> assertEquals("$id $c", colorsOf(id, c), colorsOf(id, c, false)) } }
-        assertEquals(androidx.compose.ui.graphics.Color(0xFF0A1753), colorsOf(ThemeId.CELESTIAL_GLASS).bg[0])
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF061B44), colorsOf(ThemeId.CELESTIAL_GLASS).bg[0])
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF123C8C), colorsOf(ThemeId.CELESTIAL_GLASS).bg.last())
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFFFD200), colorsOf(ThemeId.CELESTIAL_GLASS).focus)
     }
 
     @Test fun darkIgnoredByOtherThemes() = listOf(ThemeId.CELESTIAL_PLUS, ThemeId.CELESTIAL_RETRO, ThemeId.XCUBE_180, ThemeId.GAMESTATION)
