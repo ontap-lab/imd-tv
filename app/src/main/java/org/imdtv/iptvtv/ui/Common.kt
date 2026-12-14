@@ -258,10 +258,15 @@ fun OpenOnTap(interaction: androidx.compose.foundation.interaction.InteractionSo
     }
 }
 
-/** The app's logo (res/drawable-xhdpi/logo.png, rendered from art/mark.svg). */
+/** The app's logo (res/drawable-nodpi/sky_logo.png, rendered from custom_logo.png). */
 @Composable
 fun AppLogo(modifier: Modifier = Modifier) =
-    androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(org.imdtv.iptvtv.R.drawable.logo), contentDescription = null, modifier = modifier)
+    androidx.compose.foundation.Image(
+        androidx.compose.ui.res.painterResource(org.imdtv.iptvtv.R.drawable.sky_logo),
+        contentDescription = null,
+        modifier = modifier,
+        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+    )
 
 /** The small bottom information bar ("Press ↩ to exit application", "5 channels hidden"); the caller places and times it. */
 @Composable
