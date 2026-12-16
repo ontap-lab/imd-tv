@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -45,9 +46,12 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,7 +62,9 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import org.imdtv.iptvtv.data.catalogue.displayName
 import org.imdtv.iptvtv.data.repo.RailEntry
+import org.imdtv.iptvtv.data.settings.ThemeId
 import org.imdtv.iptvtv.ui.AppLogo
+import org.imdtv.iptvtv.ui.FocusBox
 import org.imdtv.iptvtv.ui.clockTime
 import org.imdtv.iptvtv.ui.dayDate
 import org.imdtv.iptvtv.ui.pingLabel
@@ -83,7 +89,9 @@ fun PlusGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen
     val inPast = vm.inPast.collectAsState()
     val colors = LocalTheme.current.colors
     val focusManager = LocalFocusManager.current
+    val skyHdTheme = LocalTheme.current.id == ThemeId.CELESTIAL_GLASS
     val tabsFocus = remember { FocusRequester() }
+    val playlistSwitcherFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     var navFocused by remember { mutableStateOf(false) }
     val toTabs = { state.heldFocus = tabsFocus; runCatching { tabsFocus.requestFocus() }; Unit }
@@ -145,23 +153,40 @@ fun PlusGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen
         }
         // The first tab switches playlist, as the other themes' category list header does.
         val others by vm.otherPlaylists.collectAsState()
+        val playlistName by vm.playlistName.collectAsState()
         var pickingPlaylist by remember { mutableStateOf(false) }
         if (pickingPlaylist) org.imdtv.iptvtv.ui.ContextMenu(stringResource(R.string.live_rail_pick_playlist), others.map { o ->
             o.provider.railTitle() to { pickingPlaylist = false; vm.usePlaylistAt(o.provider.id, null) }
         }) { pickingPlaylist = false }
         // The tabbed guide runs to both sides and the bottom.
-        Column(Modifier.padding(top = 232.dp).fillMaxSize()) {
+        Column(Modifier.padding(top = if (skyHdTheme && others.isNotEmpty()) 208.dp else 232.dp).fillMaxSize()) {
+            if (skyHdTheme && others.isNotEmpty()) {
+                SkyPlaylistSwitcher(
+                    playlistName,
+                    playlistSwitcherFocus,
+                    onFocused = { state.heldFocus = playlistSwitcherFocus },
+                    onUp = { focusManager.moveFocus(FocusDirection.Up) },
+                    onDown = { state.heldFocus = tabsFocus; runCatching { tabsFocus.requestFocus() } },
+                    onClick = { pickingPlaylist = true },
+                    modifier = Modifier.padding(start = 24.dp).height(24.dp),
+                )
+            }
             CategoryTabs(
                 rail.orEmpty(), entry?.key, tabsFocus,
                 onPick = { vm.select(it) },
                 onDown = { scope.launch { state.enterFromTabs(channels.map { it.id }) } },
-                onUp = { focusManager.moveFocus(FocusDirection.Up) },
+                onUp = {
+                    if (skyHdTheme && others.isNotEmpty()) {
+                        state.heldFocus = playlistSwitcherFocus
+                        runCatching { playlistSwitcherFocus.requestFocus() }
+                    } else focusManager.moveFocus(FocusDirection.Up)
+                },
                 onLongPress = { e -> railMenu(e, horizontal = true)?.let { state.menu = it } },
                 move = state.railMove,
                 onMove = { d -> state.railMove?.let { vm.moveRail(it.entry, d) } },
                 onMoveEnd = { cancel -> endRailMove(vm, state, rail.orEmpty(), cancel) },
                 modifier = Modifier.fillMaxWidth().height(26.dp).background(colors.cell),
-                playlistTab = vm.playlistName.collectAsState().value.takeIf { others.isNotEmpty() }, onPlaylist = { pickingPlaylist = true },
+                playlistTab = playlistName.takeIf { others.isNotEmpty() && !skyHdTheme }, onPlaylist = { pickingPlaylist = true },
             )
             // Panel full-bleed, content inside the TV-safe margin (overscan hides the outer edge).
             Column(Modifier.fillMaxSize().background(colors.panel).padding(start = 24.dp, end = 16.dp, top = 4.dp, bottom = 14.dp),
@@ -181,6 +206,54 @@ fun PlusGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen
             }
         }
         GuideMenus(vm, state)
+    }
+}
+
+@Composable
+private fun SkyPlaylistSwitcher(
+    playlistName: String,
+    focus: FocusRequester,
+    onFocused: () -> Unit,
+    onUp: () -> Unit,
+    onDown: () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val title = "⇄ $playlistName"
+    val labelStyle = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val width = remember(title, density) {
+        with(density) { tabWidth(measurer.measure(title, labelStyle).size.width.toDp()) }
+    }
+    FocusBox(
+        onClick = onClick,
+        onFocused = onFocused,
+        modifier = modifier.width(width).focusRequester(focus).onPreviewKeyEvent { e ->
+            if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            when (e.key) {
+                Key.DirectionUp -> { onUp(); true }
+                Key.DirectionDown -> { onDown(); true }
+                else -> false
+            }
+        },
+    ) { focused ->
+        Box(
+            Modifier.fillMaxSize().background(
+                if (focused) Color(0xFFFFD200) else Color(0xFF123C8C),
+                RoundedCornerShape(4.dp),
+            ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                title,
+                style = labelStyle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = if (focused) Color(0xFF061B44) else Color.White,
+                modifier = Modifier.padding(horizontal = 14.dp),
+            )
+        }
     }
 }
 
