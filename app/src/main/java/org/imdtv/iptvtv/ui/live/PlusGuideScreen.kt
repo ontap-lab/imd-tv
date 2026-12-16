@@ -154,15 +154,16 @@ fun PlusGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen
         // The first tab switches playlist, as the other themes' category list header does.
         val others by vm.otherPlaylists.collectAsState()
         val playlistName by vm.playlistName.collectAsState()
+        val switcherName = playlistName?.takeIf { skyHdTheme && others.isNotEmpty() }
         var pickingPlaylist by remember { mutableStateOf(false) }
         if (pickingPlaylist) org.imdtv.iptvtv.ui.ContextMenu(stringResource(R.string.live_rail_pick_playlist), others.map { o ->
             o.provider.railTitle() to { pickingPlaylist = false; vm.usePlaylistAt(o.provider.id, null) }
         }) { pickingPlaylist = false }
         // The tabbed guide runs to both sides and the bottom.
-        Column(Modifier.padding(top = if (skyHdTheme && others.isNotEmpty()) 208.dp else 232.dp).fillMaxSize()) {
-            if (skyHdTheme && others.isNotEmpty()) {
+        Column(Modifier.padding(top = if (switcherName != null) 208.dp else 232.dp).fillMaxSize()) {
+            if (switcherName != null) {
                 SkyPlaylistSwitcher(
-                    playlistName,
+                    switcherName,
                     playlistSwitcherFocus,
                     onFocused = { state.heldFocus = playlistSwitcherFocus },
                     onUp = { focusManager.moveFocus(FocusDirection.Up) },
@@ -176,7 +177,7 @@ fun PlusGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen
                 onPick = { vm.select(it) },
                 onDown = { scope.launch { state.enterFromTabs(channels.map { it.id }) } },
                 onUp = {
-                    if (skyHdTheme && others.isNotEmpty()) {
+                    if (switcherName != null) {
                         state.heldFocus = playlistSwitcherFocus
                         runCatching { playlistSwitcherFocus.requestFocus() }
                     } else focusManager.moveFocus(FocusDirection.Up)
