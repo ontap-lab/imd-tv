@@ -154,14 +154,14 @@ fun PlusGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen
         // The first tab switches playlist, as the other themes' category list header does.
         val others by vm.otherPlaylists.collectAsState()
         val playlistName by vm.playlistName.collectAsState()
-        val switcherName = playlistName?.takeIf { skyHdTheme && others.isNotEmpty() }
+        val switcherName = playlistName?.takeIf { it.isNotBlank() } ?: stringResource(R.string.live_rail_pick_playlist)
         var pickingPlaylist by remember { mutableStateOf(false) }
         if (pickingPlaylist) org.imdtv.iptvtv.ui.ContextMenu(stringResource(R.string.live_rail_pick_playlist), others.map { o ->
             o.provider.railTitle() to { pickingPlaylist = false; vm.usePlaylistAt(o.provider.id, null) }
         }) { pickingPlaylist = false }
         // The tabbed guide runs to both sides and the bottom.
-        Column(Modifier.padding(top = if (switcherName != null) 208.dp else 232.dp).fillMaxSize()) {
-            if (switcherName != null) {
+        Column(Modifier.padding(top = if (skyHdTheme) 208.dp else 232.dp).fillMaxSize()) {
+            if (skyHdTheme) {
                 SkyPlaylistSwitcher(
                     switcherName,
                     playlistSwitcherFocus,
@@ -177,7 +177,7 @@ fun PlusGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen
                 onPick = { vm.select(it) },
                 onDown = { scope.launch { state.enterFromTabs(channels.map { it.id }) } },
                 onUp = {
-                    if (switcherName != null) {
+                    if (skyHdTheme) {
                         state.heldFocus = playlistSwitcherFocus
                         runCatching { playlistSwitcherFocus.requestFocus() }
                     } else focusManager.moveFocus(FocusDirection.Up)
@@ -186,7 +186,8 @@ fun PlusGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen
                 move = state.railMove,
                 onMove = { d -> state.railMove?.let { vm.moveRail(it.entry, d) } },
                 onMoveEnd = { cancel -> endRailMove(vm, state, rail.orEmpty(), cancel) },
-                modifier = Modifier.fillMaxWidth().height(26.dp).background(colors.cell),
+                modifier = Modifier.fillMaxWidth().height(26.dp)
+                    .then(if (skyHdTheme) Modifier.background(colors.cell) else Modifier),
                 playlistTab = playlistName.takeIf { others.isNotEmpty() && !skyHdTheme }, onPlaylist = { pickingPlaylist = true },
             )
             // Panel full-bleed, content inside the TV-safe margin (overscan hides the outer edge).
