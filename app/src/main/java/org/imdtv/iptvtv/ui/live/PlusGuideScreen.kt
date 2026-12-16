@@ -143,6 +143,12 @@ fun PlusGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen
             Text(stringResource(if (vm.hasChannels.collectAsState().value) R.string.live_all_hidden else R.string.live_no_channels), fontSize = 16.sp,
                 color = Color.White, modifier = Modifier.padding(start = 40.dp, top = 300.dp))
         }
+        // The first tab switches playlist, as the other themes' category list header does.
+        val others by vm.otherPlaylists.collectAsState()
+        var pickingPlaylist by remember { mutableStateOf(false) }
+        if (pickingPlaylist) org.imdtv.iptvtv.ui.ContextMenu(stringResource(R.string.live_rail_pick_playlist), others.map { o ->
+            o.provider.railTitle() to { pickingPlaylist = false; vm.usePlaylistAt(o.provider.id, null) }
+        }) { pickingPlaylist = false }
         // The tabbed guide runs to both sides and the bottom.
         Column(Modifier.padding(top = 232.dp).fillMaxSize()) {
             CategoryTabs(
@@ -155,6 +161,7 @@ fun PlusGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen
                 onMove = { d -> state.railMove?.let { vm.moveRail(it.entry, d) } },
                 onMoveEnd = { cancel -> endRailMove(vm, state, rail.orEmpty(), cancel) },
                 modifier = Modifier.fillMaxWidth().height(26.dp).background(colors.cell),
+                playlistTab = vm.playlistName.collectAsState().value.takeIf { others.isNotEmpty() }, onPlaylist = { pickingPlaylist = true },
             )
             // Panel full-bleed, content inside the TV-safe margin (overscan hides the outer edge).
             Column(Modifier.fillMaxSize().background(colors.panel).padding(start = 24.dp, end = 16.dp, top = 4.dp, bottom = 14.dp),

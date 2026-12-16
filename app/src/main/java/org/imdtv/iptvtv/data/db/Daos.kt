@@ -55,6 +55,7 @@ abstract class ProviderDao {
     suspend fun unsealed(): List<ProviderEntity> = allRaw().filter { !Secrets.isEncrypted(it.url) }
     @Query("UPDATE provider SET nameStrip = :s WHERE id = :id") abstract suspend fun setNameStrip(id: Long, s: String)
     @Query("UPDATE provider SET mergeOn = :on WHERE id = :id") abstract suspend fun setMergeOn(id: Long, on: Boolean)
+    @Query("UPDATE provider SET catchUpOffsetMinutes = :minutes WHERE id = :id") abstract suspend fun setCatchUpOffset(id: Long, minutes: Int)
     @Query("UPDATE provider SET categoryStrip = :s WHERE id = :id") abstract suspend fun setCategoryStrip(id: Long, s: String)
     @Query("UPDATE provider SET contentOff = :s WHERE id = :id") abstract suspend fun setContentOff(id: Long, s: String)
     @Query("UPDATE provider SET enabled = :on WHERE id = :id") abstract suspend fun setEnabled(id: Long, on: Boolean)
@@ -311,6 +312,10 @@ abstract class MovieDao {
     @Query("""SELECT * FROM movie WHERE categoryId = :categoryId
               ORDER BY CASE :sort WHEN 'AZ' THEN name END, CASE :sort WHEN 'ADDED' THEN addedAt END DESC, id LIMIT :limit""")
     abstract suspend fun inCategory(categoryId: Long, limit: Int, sort: String): List<MovieEntity>
+    /** #134: All as one list, over the shown categories. */
+    @Query("""SELECT * FROM movie WHERE categoryId IN (:categoryIds)
+              ORDER BY CASE :sort WHEN 'AZ' THEN name END, CASE :sort WHEN 'ADDED' THEN addedAt END DESC, id LIMIT :limit""")
+    abstract suspend fun inCategories(categoryIds: List<Long>, limit: Int, sort: String): List<MovieEntity>
     @Query("SELECT * FROM movie WHERE id IN (:ids)") abstract suspend fun byIds(ids: List<Long>): List<MovieEntity>
     @Query(
         """SELECT m.id, m.name, NULL AS customName, NULL AS number, m.categoryId FROM movie m
@@ -352,6 +357,10 @@ abstract class SeriesDao {
     @Query("""SELECT * FROM series WHERE categoryId = :categoryId
               ORDER BY CASE :sort WHEN 'AZ' THEN name END, CASE :sort WHEN 'ADDED' THEN addedAt END DESC, id LIMIT :limit""")
     abstract suspend fun inCategory(categoryId: Long, limit: Int, sort: String): List<SeriesEntity>
+    /** #134: All as one list, over the shown categories. */
+    @Query("""SELECT * FROM series WHERE categoryId IN (:categoryIds)
+              ORDER BY CASE :sort WHEN 'AZ' THEN name END, CASE :sort WHEN 'ADDED' THEN addedAt END DESC, id LIMIT :limit""")
+    abstract suspend fun inCategories(categoryIds: List<Long>, limit: Int, sort: String): List<SeriesEntity>
     @Query("SELECT * FROM series WHERE id IN (:ids)") abstract suspend fun byIds(ids: List<Long>): List<SeriesEntity>
     @Query(
         """SELECT s.id, s.name, NULL AS customName, NULL AS number, s.categoryId FROM series s
@@ -503,6 +512,8 @@ interface RuleDao {
 @Dao
 abstract class ProgressDao {
     @Upsert abstract suspend fun upsert(p: ProgressEntity)
+    /** App behaviour › Clear watch history (#126). */
+    @Query("DELETE FROM progress") abstract suspend fun deleteAll()
     @Query("DELETE FROM progress WHERE providerId = :providerId") abstract suspend fun deleteForProvider(providerId: Long)
     @Query("SELECT * FROM progress WHERE providerId = :providerId ORDER BY updatedAt DESC")
     abstract suspend fun all(providerId: Long): List<ProgressEntity>
@@ -573,6 +584,14 @@ abstract class CustomGroupDao {
     @Query("DELETE FROM custom_group WHERE providerId = :p") abstract suspend fun deleteForProvider(p: Long)
     @Query("SELECT * FROM custom_group WHERE providerId = :providerId ORDER BY sortOrder, name")
     abstract fun observe(providerId: Long): Flow<List<CustomGroupEntity>>
+    /** #132: [providerId]'s groups and those of every other playlist in use. */
+    @Query("SELECT g.* FROM custom_group g JOIN provider p ON p.id = g.providerId WHERE g.providerId = :providerId OR p.enabled = 1 ORDER BY g.sortOrder, g.name")
+    abstract fun observeGlobal(providerId: Long): Flow<List<CustomGroupEntity>>
+    @Query(
+        """SELECT gc.groupId, count(*) AS n FROM custom_group_channel gc JOIN channel ch ON ch.id = gc.channelId AND ch.hidden = 0 AND ch.mergedInto IS NULL
+           GROUP BY gc.groupId"""
+    )
+    abstract fun observeCountsAll(): Flow<List<GroupCount>>
 
     @Query(
         """SELECT gc.groupId, count(*) AS n FROM custom_group_channel gc JOIN channel ch ON ch.id = gc.channelId AND ch.hidden = 0 AND ch.mergedInto IS NULL
@@ -613,6 +632,10 @@ const val RECENT_CAP = 8
 @Dao
 abstract class RecentDao {
     @Upsert protected abstract suspend fun upsert(r: RecentChannelEntity)
+    /** App behaviour › Clear watch history (#126). */
+    @Query("DELETE FROM recent_channel") abstract suspend fun deleteAll()
+    /** Long OK › Remove from Recently watched (#126). */
+    @Query("DELETE FROM recent_channel WHERE channelId = :channelId") abstract suspend fun delete(channelId: Long)
 
     @Query(
         // Hidden channels don't count towards the cap (Recents doesn't show them); their rows go too.

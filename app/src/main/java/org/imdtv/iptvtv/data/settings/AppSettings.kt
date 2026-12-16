@@ -5,9 +5,16 @@ import org.imdtv.iptvtv.R
 
 /** Layout themes (spec §6A); each sub-stage appends its entry, so the drop-down lists only built themes. */
 enum class ThemeId(val label: String, @StringRes val labelRes: Int) {
-    CELESTIAL_GLASS("Celestial Glass", R.string.set_a_theme_celestial_glass), CELESTIAL_PLUS("Celestial +", R.string.set_a_theme_celestial_plus),
-    CELESTIAL_RETRO("Celestial Retro", R.string.set_a_theme_celestial_retro), LIQUID_GLASS("Liquid Glass", R.string.set_a_theme_liquid_glass),
-    XCUBE_180("Xcube 360", R.string.set_a_theme_xcube), GAMESTATION("Gamestation", R.string.set_a_theme_gamestation)
+    // List order (user, 15 Dec): Celestial Q under Celestial Glass, Teletext under TV Friend. Stored by name, so reordering is safe.
+    CELESTIAL_GLASS("Celestial Glass", R.string.set_a_theme_celestial_glass), CELESTIAL_Q("Celestial Q", R.string.set_a_theme_celestial_q),
+    CELESTIAL_PLUS("Celestial +", R.string.set_a_theme_celestial_plus),
+    CELESTIAL_RETRO("Celestial Retro", R.string.set_a_theme_celestial_retro), TV_FRIEND("TV Friend", R.string.set_a_theme_tv_friend),
+    TELETEXT("Teletext", R.string.set_a_theme_teletext),
+    LIQUID_GLASS("Liquid Glass", R.string.set_a_theme_liquid_glass),
+    XCUBE_180("Xcube 360", R.string.set_a_theme_xcube), GAMESTATION("Gamestation", R.string.set_a_theme_gamestation),
+    ;
+    // shortcut: the 1.2 themes, hard-coded; empty it (or swap in the next release's) when they're no longer new.
+    val isNew get() = this == TV_FRIEND || this == TELETEXT || this == CELESTIAL_Q
 }
 
 /** A stored theme name this build doesn't know (old SKY_GLASS/MIDNIGHT…, or a newer build's theme) reads as the default. */
@@ -24,6 +31,21 @@ enum class ThemeColour(val label: String, @StringRes val labelRes: Int, val glas
     GREEN("Green", R.string.set_a_colour_green, listOf(0xFF0A3318, 0xFF1A6E35, 0xFF2F9752), listOf(0xFF2FBF71, 0xFF0F9AB5)),
     RED("Red", R.string.set_a_colour_red, listOf(0xFF420A12, 0xFF8C1A2A, 0xFFB43544), listOf(0xFFF0563C, 0xFFB03CF0)),
     GRAPHITE("Graphite", R.string.set_a_colour_graphite, listOf(0xFF12151C, 0xFF29303B, 0xFF444E5E), listOf(0xFF5A6478, 0xFF262B38)),
+    /** #92: the colours typed in [AppSettings.customColours]; any left empty keep the theme's own. */
+    CUSTOM("Custom", R.string.set_a_colour_custom, listOf(0xFF0A1753, 0xFF1A39A6, 0xFF3459CA), listOf(0xFF0FB5BA, 0xFF7A3CF0)),
+}
+
+/** #92: [AppSettings.customColours] parsed; null = not set (or not a 6-digit hex colour). */
+data class CustomColours(val accent: Long?, val background: Long?, val text: Long?, val accentText: Long?) {
+    fun encode() = listOf(accent, background, text, accentText).joinToString(",") { c -> c?.let { "%06X".format(it and 0xFFFFFF) }.orEmpty() }
+    companion object {
+        fun parse(s: String): CustomColours {
+            val v = s.split(',').map { hex(it) }
+            return CustomColours(v.getOrNull(0), v.getOrNull(1), v.getOrNull(2), v.getOrNull(3))
+        }
+        /** "#E5A00D", "e5a00d" → 0xFFE5A00D; anything else null. */
+        fun hex(s: String): Long? = s.trim().removePrefix("#").takeIf { it.length == 6 }?.toLongOrNull(16)?.let { it or 0xFF000000 }
+    }
 }
 
 enum class AudioDecoder { HARDWARE, SOFTWARE }
@@ -171,10 +193,30 @@ data class AppSettings(
     /** The date beside that clock. */
     val showDate: Boolean = true,
     val showPing: Boolean = false,
+    /** #164: the LIVE tag over the guide preview. */
+    val showLiveBadge: Boolean = true,
     /** The "Recently watched" category in the TV guide. */
     val showRecent: Boolean = true,
     /** Holding Up/Down in a category rail jumps to the top/bottom or the next playlist (#35); off = it scrolls row by row. */
     val railHoldJump: Boolean = true,
+    /** #129: the hold jump is on Left/Right instead of Up/Down (only with [railHoldJump]). */
+    val railHoldSides: Boolean = false,
+    /** #124: the rail also shows genres (Sports, News, Kids…) gathering the playlist categories named for them. */
+    val genreGroups: Boolean = false,
+    /** #133: OnlineSubs name: where movies and series look for subtitles online. */
+    val onlineSubs: String = "OFF",
+    /** #132: your categories from every playlist in use show in every playlist's guide (they can hold channels from several playlists). */
+    val globalGroups: Boolean = false,
+    /** #92: Theme colour › Custom: "accent,background,text,accentText" as RRGGBB hex, each may be empty (= the theme's own). */
+    val customColours: String = "",
+    /** #118: the other playlists' sections in the live category list; off = only this playlist, and its header row picks another. */
+    val railOtherPlaylists: Boolean = true,
+    /** #116: how dates show beside the clock (was a month-first switch). */
+    val dateFormat: DateFormat = DateFormat.DM,
+    /** #116: 12-hour times as 11:20pm instead of 11.20pm. */
+    val clock12Colon: Boolean = false,
+    /** #136: the guide's playlist categories in A–Z order instead of the playlist's (or the hand-moved) order. */
+    val categoriesAz: Boolean = false,
     /** Channel rows the Celestial/Liquid Glass guide shows: one of [guideRowChoices] for the header size. */
     val guideRows: Int = 5,
     /** Channel names and programme titles may wrap onto 2 lines in the guide grid. */
@@ -188,10 +230,16 @@ data class AppSettings(
     val playlistInGuide: Boolean = false,
     /** #101: Celestial Glass / Liquid Glass keep the category list on the left of the guide (off by default). */
     val railDocked: Boolean = false,
+    /** The menu (top bar or TV Friend's side menu) fades out until focus moves onto it, like an auto-hiding taskbar. */
+    val autoHideMenu: Boolean = false,
+    /** #146: moving onto a category in the list shows its channels in the guide straight away, without OK. */
+    val railOpenOnFocus: Boolean = false,
     /** Series: the next episode starts when one ends (#71); the Next episode button counts down to it. */
     val autoplayNext: Boolean = true,
     /** Live pause (#79): minutes of the channel watched kept on disk; 0 = off. */
     val timeshiftMinutes: Int = 0,
+    /** #131: where live pause keeps the channel: this box, the Recording USB drive or the Recording network share. */
+    val shiftTo: org.imdtv.iptvtv.recording.RecStorage = org.imdtv.iptvtv.recording.RecStorage.INTERNAL,
     /** Multi-Watch as picture in picture (#81); off = tiles. */
     val multiPip: Boolean = false,
     /** Movies and series open in another video player app (#77). */
@@ -215,6 +263,8 @@ data class AppSettings(
     val smbUser: String = "",
     /** Stored encrypted (Secrets); never backed up. */
     val smbPassword: String = "",
+    /** #133: the user's OpenSubtitles/SubDL API key. Encrypted, not backed up (like smbPassword). */
+    val onlineSubsKey: String = "",
     /** Live full screen: Left/Right zaps (Left = previous) instead of Up/Down. */
     val zapLeftRight: Boolean = false,
     /** Arrow actions full screen (#21), as [encodeDpadKeys] writes them; "" = every arrow DEFAULT. */
@@ -254,6 +304,10 @@ data class AppSettings(
     val parentalWord: String? = null,
     val ageLimit: org.imdtv.iptvtv.data.parental.AgeLimit = org.imdtv.iptvtv.data.parental.AgeLimit.A12,
     val unlockFor: org.imdtv.iptvtv.data.parental.UnlockFor = org.imdtv.iptvtv.data.parental.UnlockFor.APP,
+    /** #141: programmes and films with no age rating need the PIN too. */
+    val lockUnrated: Boolean = false,
+    /** #142: opening Settings needs the PIN. */
+    val lockSettings: Boolean = false,
     /** Playback › Catch-up: off hides every catch-up control, even on channels that have it. */
     val catchUpOn: Boolean = true,
     val headerSize: HeaderSize = HeaderSize.LARGE,
@@ -262,8 +316,12 @@ data class AppSettings(
     val themeLooks: Map<String, String> = emptyMap(),
     /** Open-source guide files (URLs) turned off in EPG sources: kept in the list, never imported or matched. */
     val guidesOff: Set<String> = emptySet(),
-    /** Settings › Playlists › Update playlists every: each playlist (media servers too) is synced again once this old. */
+    /** New themes ([ThemeId.isNew]) highlighted once in the theme list: their NEW! badge is gone. By name. */
+    val seenThemes: Set<String> = emptySet(),
+    /** Settings › Playlists & servers › Update playlists every: each playlist is synced again once this old. */
     val playlistUpdateHours: Int = 24,
+    /** Media servers › Update media servers every (was shared with playlists until 1.2; starts from the playlists' value). */
+    val serverUpdateHours: Int = 24,
     /** SportsHub (#26): its tab after Recordings; nothing is fetched until the screen opens. */
     val sportsTab: Boolean = true,
     /** SportsHub › Spoiler-free (#90): scores, results and match events hidden. */
@@ -282,6 +340,8 @@ data class AppSettings(
     val nameGuideChannels: Set<String> = emptySet(),
     /** Movies & Series › Show Movies & Series tabs (#95): off for live-TV-only use. */
     val vodTabs: Boolean = true,
+    /** #134: Movies and Series' All is one poster grid of every shown category, in [vodSort] order, instead of a row per category. */
+    val vodAllOneList: Boolean = false,
     /** Sport keys (data.sports.Sport.key) Change sport cycles through. */
     val sports: Set<String> = org.imdtv.iptvtv.data.sports.Sport.entries.map { it.key }.toSet(),
     /** The sport SportsHub shows. */
@@ -332,13 +392,14 @@ data class AppSettings(
     /** Appearance › Reset: every Appearance setting (all themes' looks too) back to its default. */
     fun resetAppearance() = AppSettings().let { d ->
         copy(theme = d.theme, themeColour = d.themeColour, themeDark = d.themeDark, guideRows = d.guideRows, headerSize = d.headerSize,
-            previewFade = d.previewFade, themeLooks = emptyMap(), multiLineGuide = d.multiLineGuide, wideGuideNames = d.wideGuideNames, markPlaying = d.markPlaying, playlistInPlayer = d.playlistInPlayer, playlistInGuide = d.playlistInGuide, railDocked = d.railDocked, showDateTime = d.showDateTime,
-            showDate = d.showDate, clock24h = d.clock24h, playerClock = d.playerClock, epgTextSize = d.epgTextSize, logoSize = d.logoSize)
+            previewFade = d.previewFade, themeLooks = emptyMap(), multiLineGuide = d.multiLineGuide, wideGuideNames = d.wideGuideNames, markPlaying = d.markPlaying, playlistInPlayer = d.playlistInPlayer, playlistInGuide = d.playlistInGuide, railDocked = d.railDocked, autoHideMenu = d.autoHideMenu, showDateTime = d.showDateTime,
+            showDate = d.showDate, clock24h = d.clock24h, playerClock = d.playerClock, epgTextSize = d.epgTextSize, logoSize = d.logoSize, customColours = d.customColours, clock12Colon = d.clock12Colon, dateFormat = d.dateFormat)
     }
 
     fun clamped() = copy(
         epgUpdateIntervalHours = epgUpdateIntervalHours.takeIf { it in EPG_INTERVALS } ?: 12,
         playlistUpdateHours = playlistUpdateHours.takeIf { it in EPG_INTERVALS } ?: 24,
+        serverUpdateHours = serverUpdateHours.takeIf { it in EPG_INTERVALS } ?: 24,
         epgDaysToKeep = epgDaysToKeep.coerceIn(1, 14),
         epgPastDays = epgPastDays.coerceIn(0, 7),
         startEarlyMin = startEarlyMin.takeIf { it in START_EARLY } ?: 2,
@@ -368,3 +429,12 @@ fun guideRowChoices(h: HeaderSize, liquid: Boolean): List<Int> =
 /** The Subtitle language choices besides "TV language" (ISO 639-1); shown sorted by display name. */
 val SUBTITLE_LANGUAGES = listOf("ar", "bg", "cs", "da", "de", "el", "en", "es", "et", "fa", "fi", "fr", "he", "hi", "hr",
     "hu", "id", "it", "ja", "ko", "nl", "no", "pl", "pt", "ro", "ru", "sk", "sv", "th", "tr")
+
+/** Appearance › Date format: [pattern] for java.time, [code] shown in the list before today's date as an example. */
+enum class DateFormat(val pattern: String, val code: String) {
+    DM("d/M", "dd/mm"), MD("M/d", "mm/dd"), DMY("dd/MM/yy", "dd/mm/yy"), MDY("MM/dd/yy", "mm/dd/yy"),
+    D_MON("d MMM", "dd mmm"), MON_D("MMM d", "mmm dd"), D_MON_Y("d MMM yyyy", "dd mmm yyyy"), ISO("yyyy-MM-dd", "yyyy-mm-dd"),
+    FULL("EEEE d MMMM yyyy", "dddd dd mmmm yyyy");
+    /** For backups read by older versions, which only knew month-first or not. */
+    val monthFirst get() = this == MD || this == MDY || this == MON_D
+}

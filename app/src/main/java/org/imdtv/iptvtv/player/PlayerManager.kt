@@ -230,7 +230,16 @@ class PlayerManager(private val context: Context) {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) = onPlayingChanged(isPlaying)
 
-            override fun onTracksChanged(tracks: Tracks) = readFormats()
+            override fun onTracksChanged(tracks: Tracks) {
+                readFormats()
+                // #100 Rich: an HDHomeRun channel through Dispatcharr started with sound only. Media3 reads a TS stream's
+                // programme table once, and the tuner's first one listed no video; reconnecting once gets the full one.
+                if (!vod && !audioOnlyRetried && audioOnly(tracks)) {
+                    audioOnlyRetried = true
+                    Log.w(TAG, "audio but no video track, reconnecting once ${tail(url)}")
+                    handler.post { start() }
+                }
+            }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0) Log.i(TAG, "video ${videoSize.width}x${videoSize.height} par ${videoSize.pixelWidthHeightRatio} ${tail(url)}")
@@ -245,6 +254,7 @@ class PlayerManager(private val context: Context) {
             }
         }
     private var attachedAt = 0L
+    private var audioOnlyRetried = false
 
     @androidx.annotation.VisibleForTesting
     internal fun streamError(error: PlaybackException) {
@@ -272,10 +282,38 @@ class PlayerManager(private val context: Context) {
         override fun onDroppedVideoFrames(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) =
             Log.w(TAG, "dropped $droppedFrames video frames ${tail(url)}").let { }
         override fun onAudioDecoderInitialized(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String,
-            initializedTimestampMs: Long, initializationDurationMs: Long) =
-            Log.i(TAG, "audio decoder $decoderName ($audioDecoder setting)").let { }
+            initializedTimestampMs: Long, initializationDurationMs: Long) {
+            audioDecoderName = decoderName
+            Log.i(TAG, "audio decoder $decoderName ($audioDecoder setting)")
+        }
+        override fun onVideoDecoderInitialized(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String,
+            initializedTimestampMs: Long, initializationDurationMs: Long) { videoDecoderName = decoderName }
     }
     init { player.addAnalyticsListener(diagnostics) }
+    private var audioDecoderName: String? = null
+    private var videoDecoderName: String? = null
+
+    /** #139 Stats for geeks (the live player's menu): shown over full screen until the app closes or it's turned off. */
+    val showStats = MutableStateFlow(false)
+
+    /** #139: what the stats panel shows, read every second. Technical terms, so English like other players' panels. */
+    fun stats(): List<String> {
+        val p = player
+        val v = p.videoFormat
+        val a = p.audioFormat
+        fun mime(f: Format) = f.sampleMimeType?.substringAfter('/').orEmpty() + (f.codecs?.let { " ($it)" } ?: "")
+        fun mbit(bps: Long) = "%.1f Mbit/s".format(java.util.Locale.ROOT, bps / 1_000_000.0)
+        return listOfNotNull(
+            v?.let { "Video ${it.width}x${it.height} ${mime(it)}" + (it.frameRate.takeIf { r -> r > 0 } ?: measuredFps)?.let { r -> " %.2f fps".format(java.util.Locale.ROOT, r) }.orEmpty() },
+            v?.bitrate?.takeIf { it > 0 }?.let { "Video bitrate ${mbit(it.toLong())}" },
+            videoDecoderName?.takeIf { v != null }?.let { "Video decoder $it" },
+            p.videoDecoderCounters?.takeIf { v != null }?.let { "Frames shown ${it.renderedOutputBufferCount}, dropped ${it.droppedBufferCount}" },
+            a?.let { "Audio ${mime(it)} ${it.channelCount} ch ${it.sampleRate} Hz" },
+            audioDecoderName?.takeIf { a != null }?.let { "Audio decoder $it" },
+            "Buffer %.1f s".format(java.util.Locale.ROOT, p.totalBufferedDuration / 1000.0),
+            "Connection ${mbit(androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(context).bitrateEstimate)}",
+        )
+    }
 
     // #100: live .ts rarely states its frame rate; the median gap between the first frames' timestamps gives it.
     // 48 frames usually; ms-rounded stamps wait for 120 (2 s at 60 fps), so the rate isn't switched twice.
@@ -337,6 +375,7 @@ class PlayerManager(private val context: Context) {
         handler.removeCallbacks(retry)
         retries = 0
         shiftBroken = false
+        audioOnlyRetried = false
         applyDecoder() // a new stream: a pending decoder change takes effect now, before playWhenReady is set on it
         player.playWhenReady = true
         this.vod = vod
@@ -417,13 +456,13 @@ class PlayerManager(private val context: Context) {
                 val meter = androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(context)
                 http.setTransferListener(meter)
                 lateinit var hls: HlsShift
-                hls = HlsShift(java.io.File(shiftDir, "${System.nanoTime()}"), http, android.net.Uri.parse(req.url), timeshiftMinutes * 60_000L, keepBytes,
+                hls = HlsShift(newShiftFiles(), http, android.net.Uri.parse(req.url), timeshiftMinutes * 60_000L, keepBytes,
                     { meter.bitrateEstimate }, { handler.post { if (shift === hls) { Log.i(TAG, "live pause: not on this stream"); start() } } })
                 shift = hls.start()
                 androidx.media3.datasource.DataSource.Factory { hls.source() }
             }
             keepBytes > 0 -> {
-                val ts = Timeshift(java.io.File(shiftDir, "${System.nanoTime()}"), LiveTsDataSource(http.createDataSource(), retries = 8),
+                val ts = Timeshift(newShiftFiles(), LiveTsDataSource(http.createDataSource(), retries = 8),
                     androidx.media3.datasource.DataSpec(android.net.Uri.parse(req.url)), timeshiftMinutes * 60_000L, keepBytes).start()
                 shift = ts
                 shiftBase = null
@@ -472,8 +511,24 @@ class PlayerManager(private val context: Context) {
     private var shiftBase: Long? = null
     private var shiftSource: (() -> androidx.media3.exoplayer.source.MediaSource)? = null
 
+    /** Settings › Playback › Live pause › Save to (#131). Applies from the next stream. */
+    var shiftPlace: ShiftPlace = ShiftPlace.Internal
+    private fun localShiftDir() = (shiftPlace as? ShiftPlace.Folder)?.let { java.io.File(it.dir, "timeshift") } ?: shiftDir
+
     /** The last channel's files are still being deleted after a zap: they count as free. */
-    private fun shiftRoom(): Long = shiftRoom(context.cacheDir.usableSpace + shiftDir.walkBottomUp().sumOf { it.takeIf(java.io.File::isFile)?.length() ?: 0L })
+    private fun shiftRoom(): Long {
+        // shortcut: a share's free space isn't asked (a network call, and this runs on the main thread); the minutes are the limit
+        // and a full share stops live pause like full storage does. Ask it from the saving thread if shares fill up.
+        if (shiftPlace is ShiftPlace.Smb) return 1L shl 40
+        val dir = localShiftDir()
+        val free = generateSequence(dir) { it.parentFile }.firstOrNull { it.exists() }?.usableSpace ?: 0L
+        return shiftRoom(free + dir.walkBottomUp().sumOf { it.takeIf(java.io.File::isFile)?.length() ?: 0L })
+    }
+
+    private fun newShiftFiles(): ShiftFiles = when (val p = shiftPlace) {
+        is ShiftPlace.Smb -> SmbShiftFiles(p.settings, p.box, "${System.nanoTime()}")
+        else -> LocalShiftFiles(java.io.File(localShiftDir(), "${System.nanoTime()}"))
+    }
 
     private fun closeShift() {
         stopScan()
@@ -521,8 +576,11 @@ class PlayerManager(private val context: Context) {
     fun shiftScan(dir: Int) = setScan(nextScan(_scan.value, dir))
 
     /** Held: [speed] (signed) until let go, then plays on from there. */
+    /** #140: rewinding live reached the oldest moment kept ([behindMs] behind live; 0 = no live pause): the guide's catch-up takes over. */
+    var onRewindPastStart: ((behindMs: Long) -> Unit)? = null
+
     fun setScan(speed: Int) {
-        if (shift == null) return
+        if (shift == null) { if (speed < 0 && !vod) onRewindPastStart?.invoke(0); return }
         handler.removeCallbacks(scanTick)
         _scan.value = speed
         // Forward plays faster; back can't be played, so it steps back each tick while paused.
@@ -545,7 +603,8 @@ class PlayerManager(private val context: Context) {
             val speed = _scan.value
             val (behind, most) = shiftState() ?: return setScan(0)
             // At live, or at the oldest kept: plays on normally from there.
-            if (speed > 0 && behind <= LIVE_MS + SCAN_TICK_MS * speed || speed < 0 && behind >= most - 5_000) return setScan(0)
+            if (speed < 0 && behind >= most - 5_000) { setScan(0); onRewindPastStart?.invoke(behind); return }
+            if (speed > 0 && behind <= LIVE_MS + SCAN_TICK_MS * speed) return setScan(0)
             if (speed < 0) scanAt?.let { at -> (at + speed * SCAN_TICK_MS).also { scanAt = it; if (shift is HlsShift) hlsSeek(it) else shiftTo(it) } }
             handler.postDelayed(this, SCAN_TICK_MS)
         }
@@ -809,3 +868,15 @@ internal fun shiftRoom(free: Long): Long = minOf(free / 2, free - (250L shl 20))
 
 /** The next rewind/fast-forward speed after a press towards [dir]: 2x, 3x, 4x (then stays); the other way starts at 2x. */
 internal fun nextScan(speed: Int, dir: Int): Int = if (speed * dir > 0) minOf(kotlin.math.abs(speed) + 1, 4) * dir else 2 * dir
+
+/** Where live pause keeps its files (#131): the app's cache, a USB drive's app folder, or the Recording network share. */
+sealed interface ShiftPlace {
+    data object Internal : ShiftPlace
+    data class Folder(val dir: java.io.File) : ShiftPlace
+    /** [box]: this box's own folder there, so two boxes on one share never delete each other's files. */
+    data class Smb(val settings: org.imdtv.iptvtv.recording.SmbSettings, val box: String) : ShiftPlace
+}
+
+/** A stream with sound and no picture track (a radio channel, or a TS stream whose first programme table left video out). */
+internal fun audioOnly(tracks: Tracks) =
+    tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO } && tracks.groups.none { it.type == C.TRACK_TYPE_VIDEO }

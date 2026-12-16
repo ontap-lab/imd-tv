@@ -102,7 +102,10 @@ fun GuideMenus(vm: LiveViewModel, state: GuideState) {
             (entry as? RailEntry.Custom)?.let { e ->
                 add(stringResource(R.string.live_menu_remove_from_group, e.group.name) to { state.refocusOnChange = true; vm.removeFromGroup(m.ch, e.group.id); state.menu = null })
             }
+            if (entry == RailEntry.Recent) add(stringResource(R.string.live_menu_remove_from_group, stringResource(R.string.live_rail_recent)) to {
+                state.refocusOnChange = true; vm.removeRecent(m.ch); state.menu = null })
             if (recordingOn) add(stringResource(R.string.live_menu_recording) to { state.menu = GuideMenu.Recording(m.ch) })
+            if (m.ch.hasCatchUp) add(stringResource(R.string.live_menu_from_start) to { state.menu = null; vm.jumpBack(m.ch, fromStart = true) }) // #140
             if (m.ch.hasCatchUp) add(stringResource(R.string.live_menu_catchup) to { state.menu = GuideMenu.CatchUp(m.ch) })
             if (vm.settings.value.externalPlayer && m.ch.drmType == null) add(stringResource(R.string.set_b_external_player) to { vm.openExternally(m.ch); state.menu = null })
             add(stringResource(R.string.live_menu_guide_options) to { state.menu = GuideMenu.GuideOptions(m.ch) })
@@ -112,7 +115,7 @@ fun GuideMenus(vm: LiveViewModel, state: GuideState) {
             if (vm.settings.value.parentalOn) add(stringResource(if (m.ch.parentalLock) R.string.live_menu_parental_off else R.string.live_menu_parental_on) to {
                 vm.setChannelLock(m.ch, !m.ch.parentalLock); state.menu = null })
             // Picks the channel up in place, as categories move: arrows carry it, OK drops, Back cancels.
-            if (state.hasGrid && entry != null && entry != RailEntry.Recent && entry != RailEntry.CatchUp) add(stringResource(R.string.live_menu_move) to {
+            if (state.hasGrid && entry != null && entry != RailEntry.Recent && entry != RailEntry.CatchUp && entry !is RailEntry.Genres) add(stringResource(R.string.live_menu_move) to {
                 if (vm.selectedSort.value == SortBy.MANUAL) { state.rowMove = RowMove(m.ch, vm.channels.value); state.menu = null } else entry?.let { state.menu = GuideMenu.ToManual(m.ch, it) }
             })
             add(stringResource(R.string.live_menu_rename) to { state.menu = GuideMenu.Rename(m.ch) })
@@ -134,6 +137,8 @@ fun GuideMenus(vm: LiveViewModel, state: GuideState) {
             val subtitles = vm.settings.collectAsState().value.liveSubtitlesOn
             ContextMenu(m.ch.displayName(strip), buildList {
                 // Stays open: the label shows the new state.
+                val stats = vm.player.showStats.collectAsState().value
+                add(stringResource(if (stats) R.string.live_menu_stats_on else R.string.live_menu_stats_off) to { vm.player.showStats.value = !stats }) // #139
                 add((if (subtitles) stringResource(R.string.live_menu_subtitles_on) else stringResource(R.string.live_menu_subtitles_off)) to { vm.setLiveSubtitles(!subtitles) })
                 // Steps Auto → 16:9 → 4:3 → Fill; global and remembered.
                 val aspect = vm.settings.collectAsState().value.videoAspect
@@ -143,6 +148,7 @@ fun GuideMenus(vm: LiveViewModel, state: GuideState) {
                     if (rec != null) add(stringResource(R.string.live_menu_stop_recording) to { vm.stopRecording(rec); state.menu = null })
                     else add(stringResource(R.string.live_menu_record_now) to { vm.recordNow(m.ch); state.menu = null })
                 }
+                if (m.ch.hasCatchUp) add(stringResource(R.string.live_menu_from_start) to { state.menu = null; vm.jumpBack(m.ch, fromStart = true) }) // #140
                 if (m.ch.hasCatchUp) add(stringResource(R.string.live_menu_catchup) to { state.menu = GuideMenu.CatchUp(m.ch) })
                 add(stringResource(R.string.multi_add) to { vm.multiWatch.tryEmit(m.ch); state.menu = null })
                 add(stringResource(R.string.live_menu_audio_sync, syncLabel(vm.channelAudioDelay(m.ch) ?: vm.settings.collectAsState().value.audioDelayMs)) to { state.menu = GuideMenu.AudioSync(m.ch) })
@@ -191,11 +197,13 @@ fun GuideMenus(vm: LiveViewModel, state: GuideState) {
         }
         is GuideMenu.EpgOffset -> {
             // −12 h … +12 h in 30-minute steps; overrides the EPG source's offset for this channel only.
+            // "Use guide offset" sits between −0:30 and 0:00 (#131: the positive offsets were behind 24 negative ones).
             val steps = (-720..720 step 30).toList()
-            val items = listOf(stringResource(R.string.live_menu_use_guide_offset) to { vm.setEpgOffset(m.ch, null); state.menu = null }) +
-                steps.map { s -> formatOffset(s) to { vm.setEpgOffset(m.ch, s); state.menu = null } }
+            val mid = steps.indexOf(0)
+            val offsets = steps.map { s -> formatOffset(s) to { vm.setEpgOffset(m.ch, s); state.menu = null } }
+            val items = offsets.take(mid) + (stringResource(R.string.live_menu_use_guide_offset) to { vm.setEpgOffset(m.ch, null); state.menu = null }) + offsets.drop(mid)
             ContextMenu(stringResource(R.string.live_menu_epg_offset_title, m.ch.displayName(strip)), items,
-                m.ch.epgOffsetMinutes?.let { steps.indexOf(it) + 1 } ?: 0) { state.menu = null } // on the current value, else Use guide offset: OK on 0:00 pinned the channel to 0, so the guide's offset no longer reached it
+                m.ch.epgOffsetMinutes?.let { steps.indexOf(it).let { i -> if (i < mid) i else i + 1 } } ?: mid) { state.menu = null } // on the current value, else Use guide offset: OK on 0:00 pinned the channel to 0, so the guide's offset no longer reached it
         }
         is GuideMenu.AudioSync -> {
             val own = vm.channelAudioDelay(m.ch)

@@ -109,7 +109,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 .collect { EpgRefreshWorker.schedule(getApplication(), it) }
         }
         viewModelScope.launch {
-            c.settings.settings.map { it.playlistUpdateHours }.distinctUntilChanged()
+            // One periodic run at the shorter interval; each playlist or server is synced only once its own interval is up.
+            c.settings.settings.map { minOf(it.playlistUpdateHours, it.serverUpdateHours) }.distinctUntilChanged()
                 .collect { org.imdtv.iptvtv.work.CatalogueSyncWorker.schedule(getApplication(), it) }
         }
         viewModelScope.launch {
@@ -143,11 +144,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         @Volatile var homeCard: String? = null
     }
 
-    private fun push(s: Screen) { stack.value = stack.value + s }
+    private fun push(s: Screen) {
+        // #142 Lock settings: the PIN first, remembered like a locked channel's (Ask for the PIN).
+        if (s is Screen.Settings && settings.value.let { it.lockSettings && it.parentalOn && it.parentalPin != null }) viewModelScope.launch {
+            if (c.parental.allow(true, "settings", 0, ask = true)) stack.value = stack.value + s
+        } else stack.value = stack.value + s
+    }
 
     fun selectTab(t: Tab) {
+        if (pickingMulti && t != Tab.LIVE) { pickingMulti = false; dropTiles() } // gave up adding: the hidden tiles stop
         if (t == Tab.SETTINGS) { push(Screen.Settings()); return }
-        if (t != Tab.LIVE) player.stop() // the live preview shouldn't keep playing behind Movies/Series
+        // The live preview shouldn't keep playing behind Movies/Series; Celestial Q shows it in its left column on every page (Sky Q).
+        if (t != Tab.LIVE && settings.value.theme != org.imdtv.iptvtv.data.settings.ThemeId.CELESTIAL_Q) player.stop()
         tab.value = t
         stack.value = listOf(when (t) { Tab.LIVE -> Screen.Live; Tab.SEARCH -> Screen.Search; Tab.RECORDINGS -> Screen.Recordings; Tab.SPORTS -> Screen.Sports; else -> Screen.Vod })
     }
@@ -172,6 +180,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun retitlePlayer(title: String) { (stack.value.last() as? Screen.Player)?.let { stack.value = stack.value.dropLast(1) + it.copy(title = title) } }
 
     fun openMatch(g: org.imdtv.iptvtv.data.sports.Game) = push(Screen.SportsMatch(g))
+    /** #144: channel search over the match page, so Back returns to it. */
+    fun openSearch() = push(Screen.Search)
 
     /** A finished (or stopped) recording, from where it was left. */
     fun playRecording(r: org.imdtv.iptvtv.recording.RecordingEntity) {
@@ -183,14 +193,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** #65 Multi-Watch's channels, kept until the app closes so more can be added from the player menu or SportsHub. */
     val multi = MutableStateFlow<List<org.imdtv.iptvtv.data.db.ChannelEntity>>(emptyList())
 
+    /** #138 Multi-Watch tiles' players by channel: they outlive the screen while a channel is picked to add, so the others don't reconnect. */
+    private val tiles = HashMap<Long, org.imdtv.iptvtv.player.PlayerManager>()
+    fun tilePlayer(id: Long, make: () -> org.imdtv.iptvtv.player.PlayerManager) = tiles.getOrPut(id, make)
+    /** Releases the tile players of channels not in [keep]. */
+    fun dropTiles(keep: Set<Long> = emptySet()) { tiles.keys.filter { it !in keep }.forEach { tiles.remove(it)?.release() } }
+    override fun onCleared() = dropTiles()
+
     /** Adds [ch] (a fifth replaces the last) and opens Multi-Watch; the main player lets go of its stream until it closes. */
     fun addToMulti(ch: org.imdtv.iptvtv.data.db.ChannelEntity) {
         multi.value = withMulti(multi.value, ch)
+        dropTiles(multi.value.mapTo(HashSet()) { it.id })
         if (stack.value.last() != Screen.MultiWatch) { player.toBackground(); push(Screen.MultiWatch) }
     }
 
     fun removeFromMulti(ch: org.imdtv.iptvtv.data.db.ChannelEntity) {
         multi.value = multi.value.filter { it.id != ch.id }
+        dropTiles(multi.value.mapTo(HashSet()) { it.id })
         if (multi.value.isEmpty() && stack.value.last() == Screen.MultiWatch) back()
     }
 
@@ -231,6 +250,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun leaveMulti() {
         if (stack.value.last() != Screen.MultiWatch) return
         player.forgetResume()
+        dropTiles()
         stack.value = leftMulti(stack.value)
     }
 
@@ -244,9 +264,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val at = p.currentPosition.takeIf { p.duration <= 0 || it < p.duration - 30_000 } ?: 0 // watched to the end: start over next time
             viewModelScope.launch { c.recordings.setPosition(top.recordingId, at) }
         }
-        if (top is Screen.Player && !top.live) player.stop()
+        // #140: catch-up opened from the guide carries on in the preview until something else is picked.
+        val keepCatchUp = top is Screen.Player && !top.live && top.recordingId == null && stack.value.getOrNull(stack.value.size - 2) == Screen.Live
+        if (top is Screen.Player && !top.live && !keepCatchUp) player.stop()
         stack.value = stack.value.dropLast(1)
-        if (top == Screen.MultiWatch) player.toForeground() // the stream it paused
+        if (top == Screen.MultiWatch) { dropTiles(); player.toForeground() } // the stream it paused
         // A channel played from search: there is no preview to return to.
         if (top is Screen.Player && stack.value.last() == Screen.Search) player.stop()
         // Catch-up opened from live full screen: back to the live stream.

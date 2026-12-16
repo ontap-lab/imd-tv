@@ -48,6 +48,9 @@ data class VodItem(
     val providerId: Long,
 )
 
+/** Movies and series have their own tables, so ids repeat across the two kinds: key per-item caches by both. */
+val VodItem.detailKey get() = kind to id
+
 /** Fetched on demand from the provider (Xtream get_vod_info / get_series_info). */
 data class VodDetail(
     val backdrop: String?, val plot: String?, val genre: String?, val director: String?, val cast: String?,
@@ -110,11 +113,16 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
 
     /** Movies left part-way, and series with an episode in progress or one watched in the last 30 days (the next is due). */
     val continueWatching: StateFlow<List<VodItem>> = combine(progress, kind) { rows, k -> rows to k }
-        .mapLatest { (rows, k) ->
-            val recent = System.currentTimeMillis() - 30L * 24 * 3600_000
-            items(k, rows.filter { it.kind == k }.distinctBy { it.itemId } // newest row per movie/series
-                .filter { !it.completed || (k == Kind.SERIES && it.updatedAt > recent) }.map { it.itemId })
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .mapLatest { (rows, k) -> continueItems(k, rows) }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Celestial Q's Home: one kind's Continue watching, whichever tab was last open. */
+    fun continueWatchingOf(k: Kind): kotlinx.coroutines.flow.Flow<List<VodItem>> = progress.mapLatest { continueItems(k, it) }
+
+    private suspend fun continueItems(k: Kind, rows: List<ProgressEntity>): List<VodItem> {
+        val recent = System.currentTimeMillis() - 30L * 24 * 3600_000
+        return items(k, rows.filter { it.kind == k }.distinctBy { it.itemId } // newest row per movie/series
+            .filter { !it.completed || (k == Kind.SERIES && it.updatedAt > recent) }.map { it.itemId })
+    }
 
     val categories: StateFlow<List<RailCategory>> = combine(providerId, kind) { p, k -> p to k }
         .flatMapLatest { (p, k) ->
@@ -158,8 +166,12 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
         serverGrid = cat.id; gridCategory.value = cat; focused.value = null
         return false
     }
-    val grid: StateFlow<List<VodItem>> = gridCategory
-        .flatMapLatest { cat -> if (cat?.id == CONTINUE_ID) continueWatching else kotlinx.coroutines.flow.flow { emit(cat?.let { inCategory(it.id, GRID_LIMIT) } ?: emptyList()) } }
+    /** #134: All shows one grid (Settings › Movies & Series › All as one list). */
+    val allOneList: StateFlow<Boolean> = c.settings.settings.map { it.vodAllOneList }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val grid: StateFlow<List<VodItem>> = combine(gridCategory, allOneList, categories) { cat, one, cats -> Triple(cat, one, cats) }
+        .flatMapLatest { (cat, one, cats) -> if (cat?.id == CONTINUE_ID) continueWatching else kotlinx.coroutines.flow.flow {
+            emit(cat?.let { inCategory(it.id, GRID_LIMIT) } ?: if (one) inCategories(cats.map { it.category.id } - CONTINUE_ID) else emptyList())
+        } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** The in-category search bar's text; [matches] null = no query, show the normal rows/grid. */
@@ -183,7 +195,7 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
     /** #55: the title opened from the rows/grid, so Back lands on it (the screen is rebuilt after the detail page). */
     data class Reopen(val kind: Kind, val gridId: Long?, val row: Any?, val index: Int, val listIndex: Int, val listOffset: Int)
     var reopen: Reopen? = null
-    val details = MutableStateFlow<Map<Long, VodDetail>>(emptyMap())
+    val details = MutableStateFlow<Map<Pair<Kind, Long>, VodDetail>>(emptyMap())
 
     init {
         viewModelScope.launch { clearQueryOnScopeChange(searchScope, query) }
@@ -211,6 +223,14 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
         else c.db.seriesDao().inCategory(categoryId, limit, sort).map { it.item() }
     }
 
+    // shortcut: All as one list covers this playlist only (the rows view adds the other playlists in use); widen if asked.
+    private suspend fun inCategories(ids: List<Long>): List<VodItem> {
+        if (ids.isEmpty()) return emptyList()
+        val sort = c.settings.settings.first().vodSort.name
+        return if (kind.value == Kind.MOVIE) c.db.movieDao().inCategories(ids, GRID_LIMIT, sort).map { it.item() }
+        else c.db.seriesDao().inCategories(ids, GRID_LIMIT, sort).map { it.item() }
+    }
+
     private suspend fun items(k: Kind, ids: List<Long>): List<VodItem> {
         if (ids.isEmpty()) return emptyList()
         val byId = if (k == Kind.MOVIE) c.db.movieDao().byIds(ids).associate { it.id to it.item() }
@@ -220,7 +240,7 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
 
     /** Loads plot/backdrop/episodes once per item; failures are logged and leave the hero without them. */
     fun loadDetail(item: VodItem) {
-        if (details.value.containsKey(item.id)) return
+        if (details.value.containsKey(item.detailKey)) return
         viewModelScope.launch {
             val p = providerOf(item) ?: return@launch
             // M3U has no movie details, and asking would download and hold the whole playlist; Stalker has no detail call.
@@ -231,7 +251,7 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
                 } else source(p).seriesDetail(item.remoteId).let {
                     VodDetail(it.backdrop, it.plot, it.genre, null, null, null, it.episodes)
                 }
-            }.onSuccess { d -> details.value = details.value + (item.id to d) }
+            }.onSuccess { d -> details.value = details.value + (item.detailKey to d) }
                 .onFailure { Log.w("IptvVod", "Detail failed for ${item.name}", it) }
         }
     }
@@ -293,7 +313,7 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
 
     /** The episode after the one playing from [url]; null = the last one, or not an episode. */
     fun nextAfter(url: String?): org.imdtv.iptvtv.data.model.Episode? = playing?.takeIf { it.first == url }
-        ?.let { (_, item, id) -> org.imdtv.iptvtv.player.episodeAfter(details.value[item.id]?.episodes.orEmpty(), id) }
+        ?.let { (_, item, id) -> org.imdtv.iptvtv.player.episodeAfter(details.value[item.detailKey]?.episodes.orEmpty(), id) }
 
     /** Back on the Next episode button: this episode ends without starting the next. */
     fun stayOn(url: String) { stayedOn = url }
@@ -329,8 +349,19 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
             // #47: Plex keeps sidecar subtitles as separate streams; a failed lookup just plays without them.
             val subs = if (p?.type == org.imdtv.iptvtv.data.db.ProviderType.PLEX && item != null)
                 runCatching { source(p).subtitles(episode.ifEmpty { item.remoteId }) }.getOrDefault(emptyList()) else emptyList()
-            startPlay(p, real, item, episode, startMs, subs)
+            startPlay(p, real, item, episode, startMs, subs + onlineSubs(item, episode))
         }
+    }
+
+    /** #133: a subtitle file from the user's OpenSubtitles/SubDL account; none when it's off or nothing matches. */
+    private suspend fun onlineSubs(item: VodItem?, episode: String): List<org.imdtv.iptvtv.data.source.SideSubtitle> {
+        item ?: return emptyList()
+        val s = c.settings.settings.first()
+        val src = runCatching { org.imdtv.iptvtv.data.source.OnlineSubs.valueOf(s.onlineSubs) }.getOrDefault(org.imdtv.iptvtv.data.source.OnlineSubs.OFF)
+        if (src == org.imdtv.iptvtv.data.source.OnlineSubs.OFF) return emptyList()
+        val ep = details.value[item.detailKey]?.episodes?.firstOrNull { it.remoteId == episode }
+        return c.onlineSubtitles.find(src, s.onlineSubsKey, org.imdtv.iptvtv.data.source.subtitleQuery(item.name), item.year,
+            ep?.season, ep?.number, s.subtitleLanguage ?: java.util.Locale.getDefault().language)
     }
 
     /** #41: (label, direct link) for each source the Stremio add-ons have for [url]; empty for other playlists or none. */

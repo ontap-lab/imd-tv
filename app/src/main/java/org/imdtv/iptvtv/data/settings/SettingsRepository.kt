@@ -36,8 +36,10 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
     private val showDate = booleanPreferencesKey("show_date")
     private val themeLooks = stringPreferencesKey("theme_looks")
     private val guidesOff = androidx.datastore.preferences.core.stringSetPreferencesKey("guides_off")
+    private val seenThemes = androidx.datastore.preferences.core.stringSetPreferencesKey("seen_themes")
     private val sportsTab = booleanPreferencesKey("sports_tab")
     private val vodTabs = booleanPreferencesKey("vod_tabs")
+    private val vodAllOneList = booleanPreferencesKey("vod_all_one_list")
     private val spoilerFree = booleanPreferencesKey("spoiler_free")
     private val sportsReminders = booleanPreferencesKey("sports_reminders")
     private val matchFrameRate = booleanPreferencesKey("match_frame_rate")
@@ -72,6 +74,8 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
     private val parentalWord = stringPreferencesKey("parental_word")
     private val ageLimit = stringPreferencesKey("age_limit")
     private val unlockFor = stringPreferencesKey("unlock_for")
+    private val lockUnrated = booleanPreferencesKey("lock_unrated")
+    private val lockSettings = booleanPreferencesKey("lock_settings")
     private val catchUpOn = booleanPreferencesKey("catch_up_on")
     private val holdBackOther = booleanPreferencesKey("hold_back_other")
     private val guideTimeoutMin = intPreferencesKey("guide_timeout_min")
@@ -82,6 +86,7 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
     private val startOnBoot = booleanPreferencesKey("start_on_boot")
     private val interval = intPreferencesKey("epg_update_interval_hours")
     private val playlistHours = intPreferencesKey("playlist_update_hours")
+    private val serverHours = intPreferencesKey("server_update_hours")
     private val epgOnStart = booleanPreferencesKey("epg_update_on_start")
     private val epgOnPlaylist = booleanPreferencesKey("epg_update_on_playlist_change")
     private val daysToKeep = intPreferencesKey("epg_days_to_keep")
@@ -103,7 +108,18 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
     private val showDateTime = booleanPreferencesKey("show_date_time")
     private val showPing = booleanPreferencesKey("show_ping")
     private val showRecent = booleanPreferencesKey("show_recent")
+    private val showLiveBadge = booleanPreferencesKey("show_live_badge")
     private val railHoldJump = booleanPreferencesKey("rail_hold_jump")
+    private val railHoldSides = booleanPreferencesKey("rail_hold_sides")
+    private val genreGroups = booleanPreferencesKey("genre_groups")
+    private val onlineSubs = stringPreferencesKey("online_subs")
+    private val globalGroups = booleanPreferencesKey("global_groups")
+    private val customColours = stringPreferencesKey("custom_colours")
+    private val railOtherPlaylists = booleanPreferencesKey("rail_other_playlists")
+    private val dateMonthFirst = booleanPreferencesKey("date_month_first") // before Date format: read once to carry month-first over
+    private val dateFormat = stringPreferencesKey("date_format")
+    private val clock12Colon = booleanPreferencesKey("clock_12_colon")
+    private val categoriesAz = booleanPreferencesKey("categories_az")
     private val wideGuideNames = booleanPreferencesKey("wide_guide_names")
     private val multiPip = booleanPreferencesKey("multi_pip")
     private val timeshiftMinutes = intPreferencesKey("timeshift_minutes")
@@ -111,6 +127,8 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
     private val playlistInPlayer = booleanPreferencesKey("playlist_in_player")
     private val playlistInGuide = booleanPreferencesKey("playlist_in_guide")
     private val railDocked = booleanPreferencesKey("rail_docked")
+    private val autoHideMenu = booleanPreferencesKey("auto_hide_menu")
+    private val railOpenOnFocus = booleanPreferencesKey("rail_open_on_focus")
     private val autoplayNext = booleanPreferencesKey("autoplay_next_episode")
     private val externalPlayer = booleanPreferencesKey("external_player")
     private val guideRows = intPreferencesKey("guide_rows")
@@ -120,6 +138,7 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
     private val backupFolder = stringPreferencesKey("backup_folder")
     private val recordingOn = booleanPreferencesKey("recording_on")
     private val recordTo = stringPreferencesKey("record_to")
+    private val shiftTo = stringPreferencesKey("shift_to")
     private val recordUsbPath = stringPreferencesKey("record_usb_path")
     private val startEarly = intPreferencesKey("start_early_min")
     private val endLate = intPreferencesKey("end_late_min")
@@ -129,6 +148,7 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
     private val smbFolder = stringPreferencesKey("smb_folder")
     private val smbUser = stringPreferencesKey("smb_user")
     private val smbPassword = stringPreferencesKey("smb_password")
+    private val onlineSubsKey = stringPreferencesKey("online_subs_key")
 
     val settings: Flow<AppSettings> = prefs.data.map { it.toSettings() }.distinctUntilChanged()
 
@@ -159,7 +179,8 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
                 ?: this[oldPlayerClock]?.let { if (it) PlayerClock.ALL else PlayerClock.OFF } ?: d.playerClock,
             showDate = this[showDate] ?: d.showDate,
             guidesOff = this[guidesOff].orEmpty(),
-            sportsTab = this[sportsTab] ?: d.sportsTab, vodTabs = this[vodTabs] ?: d.vodTabs, spoilerFree = this[spoilerFree] ?: d.spoilerFree, sportsReminders = this[sportsReminders] ?: d.sportsReminders, matchFrameRate = this[matchFrameRate] ?: d.matchFrameRate, homeLive = this[homeLive] ?: d.homeLive, homeVod = this[homeVod] ?: d.homeVod, nameGuideAuto = this[nameGuideAuto] ?: d.nameGuideAuto, nameGuideChannels = this[nameGuideChannels] ?: d.nameGuideChannels, sports = this[sports]?.let { it + (d.sports - (this[sportsKnown] ?: SPORTS_0_7)) } ?: d.sports, sportsSport = this[sportsSport] ?: d.sportsSport,
+            seenThemes = this[seenThemes].orEmpty(),
+            sportsTab = this[sportsTab] ?: d.sportsTab, vodTabs = this[vodTabs] ?: d.vodTabs, vodAllOneList = this[vodAllOneList] ?: d.vodAllOneList, spoilerFree = this[spoilerFree] ?: d.spoilerFree, sportsReminders = this[sportsReminders] ?: d.sportsReminders, matchFrameRate = this[matchFrameRate] ?: d.matchFrameRate, homeLive = this[homeLive] ?: d.homeLive, homeVod = this[homeVod] ?: d.homeVod, nameGuideAuto = this[nameGuideAuto] ?: d.nameGuideAuto, nameGuideChannels = this[nameGuideChannels] ?: d.nameGuideChannels, sports = this[sports]?.let { it + (d.sports - (this[sportsKnown] ?: SPORTS_0_7)) } ?: d.sports, sportsSport = this[sportsSport] ?: d.sportsSport,
             sportsLeagues = this[sportsLeagues] ?: d.sportsLeagues, sportsTeams = this[sportsTeams] ?: d.sportsTeams,
             sportsPreviewFade = this[sportsPreviewFade] ?: d.sportsPreviewFade, sportsTeamResults = this[sportsTeamResults] ?: d.sportsTeamResults,
             sportsFocusPreview = this[sportsFocusPreview] ?: d.sportsFocusPreview,
@@ -180,6 +201,7 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
             parentalPin = this[parentalPin], parentalWord = this[parentalWord],
             ageLimit = org.imdtv.iptvtv.data.parental.AgeLimit.entries.find { it.name == this[ageLimit] } ?: d.ageLimit,
             unlockFor = org.imdtv.iptvtv.data.parental.UnlockFor.entries.find { it.name == this[unlockFor] } ?: d.unlockFor,
+            lockUnrated = this[lockUnrated] ?: d.lockUnrated, lockSettings = this[lockSettings] ?: d.lockSettings,
             catchUpOn = this[catchUpOn] ?: d.catchUpOn,
             holdBackOther = this[holdBackOther] ?: d.holdBackOther,
             guideTimeoutMin = this[guideTimeoutMin] ?: d.guideTimeoutMin,
@@ -190,6 +212,7 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
             startOnBoot = this[startOnBoot] ?: d.startOnBoot,
             epgUpdateIntervalHours = this[interval] ?: d.epgUpdateIntervalHours,
             playlistUpdateHours = this[playlistHours] ?: d.playlistUpdateHours,
+            serverUpdateHours = this[serverHours] ?: this[playlistHours] ?: d.serverUpdateHours,
             epgUpdateOnStart = this[epgOnStart] ?: d.epgUpdateOnStart,
             epgUpdateOnPlaylistChange = this[epgOnPlaylist] ?: d.epgUpdateOnPlaylistChange,
             epgDaysToKeep = this[daysToKeep] ?: d.epgDaysToKeep,
@@ -208,12 +231,22 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
             showDateTime = this[showDateTime] ?: d.showDateTime,
             showPing = this[showPing] ?: d.showPing,
             showRecent = this[showRecent] ?: d.showRecent,
+            showLiveBadge = this[showLiveBadge] ?: d.showLiveBadge,
             railHoldJump = this[railHoldJump] ?: d.railHoldJump,
+            railHoldSides = this[railHoldSides] ?: d.railHoldSides,
+            genreGroups = this[genreGroups] ?: d.genreGroups,
+            onlineSubs = this[onlineSubs] ?: d.onlineSubs,
+            globalGroups = this[globalGroups] ?: d.globalGroups,
+            customColours = this[customColours] ?: d.customColours,
+            railOtherPlaylists = this[railOtherPlaylists] ?: d.railOtherPlaylists,
+            dateFormat = this[dateFormat]?.let { n -> DateFormat.entries.find { it.name == n } } ?: if (this[dateMonthFirst] == true) DateFormat.MD else d.dateFormat,
+            clock12Colon = this[clock12Colon] ?: d.clock12Colon,
+            categoriesAz = this[categoriesAz] ?: d.categoriesAz,
             wideGuideNames = this[wideGuideNames] ?: d.wideGuideNames,
             multiPip = this[multiPip] ?: d.multiPip,
             timeshiftMinutes = this[timeshiftMinutes] ?: d.timeshiftMinutes,
             markPlaying = this[markPlaying] ?: d.markPlaying,
-            playlistInPlayer = this[playlistInPlayer] ?: d.playlistInPlayer, playlistInGuide = this[playlistInGuide] ?: d.playlistInGuide, railDocked = this[railDocked] ?: d.railDocked,
+            playlistInPlayer = this[playlistInPlayer] ?: d.playlistInPlayer, playlistInGuide = this[playlistInGuide] ?: d.playlistInGuide, railDocked = this[railDocked] ?: d.railDocked, autoHideMenu = this[autoHideMenu] ?: d.autoHideMenu, railOpenOnFocus = this[railOpenOnFocus] ?: d.railOpenOnFocus,
             autoplayNext = this[autoplayNext] ?: d.autoplayNext, externalPlayer = this[externalPlayer] ?: d.externalPlayer,
             guideRows = this[guideRows] ?: d.guideRows,
             multiLineGuide = this[multiLineGuide] ?: d.multiLineGuide,
@@ -222,6 +255,7 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
             backupFolder = this[backupFolder],
             recordingOn = this[recordingOn] ?: d.recordingOn,
             recordTo = org.imdtv.iptvtv.recording.RecStorage.entries.find { it.name == this[recordTo] } ?: d.recordTo,
+            shiftTo = org.imdtv.iptvtv.recording.RecStorage.entries.find { it.name == this[shiftTo] } ?: d.shiftTo,
             recordUsbPath = this[recordUsbPath],
             startEarlyMin = this[startEarly] ?: d.startEarlyMin,
             endLateMin = this[endLate] ?: d.endLateMin,
@@ -231,6 +265,7 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
             smbFolder = this[smbFolder] ?: "",
             smbUser = this[smbUser] ?: "",
             smbPassword = org.imdtv.iptvtv.data.security.Secrets.decrypt(this[smbPassword]) ?: "",
+            onlineSubsKey = org.imdtv.iptvtv.data.security.Secrets.decrypt(this[onlineSubsKey]) ?: "",
         ).clamped()
     }
 
@@ -255,7 +290,8 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
         this[playerClock] = s.playerClock.name
         this[showDate] = s.showDate
         this[guidesOff] = s.guidesOff
-        this[sportsTab] = s.sportsTab; this[vodTabs] = s.vodTabs; this[spoilerFree] = s.spoilerFree; this[sportsReminders] = s.sportsReminders; this[matchFrameRate] = s.matchFrameRate; this[homeLive] = s.homeLive; this[homeVod] = s.homeVod; this[nameGuideAuto] = s.nameGuideAuto; this[nameGuideChannels] = s.nameGuideChannels; this[sports] = s.sports; this[sportsKnown] = AppSettings().sports; this[sportsSport] = s.sportsSport
+        this[seenThemes] = s.seenThemes
+        this[sportsTab] = s.sportsTab; this[vodTabs] = s.vodTabs; this[vodAllOneList] = s.vodAllOneList; this[spoilerFree] = s.spoilerFree; this[sportsReminders] = s.sportsReminders; this[matchFrameRate] = s.matchFrameRate; this[homeLive] = s.homeLive; this[homeVod] = s.homeVod; this[nameGuideAuto] = s.nameGuideAuto; this[nameGuideChannels] = s.nameGuideChannels; this[sports] = s.sports; this[sportsKnown] = AppSettings().sports; this[sportsSport] = s.sportsSport
         this[sportsLeagues] = s.sportsLeagues; this[sportsTeams] = s.sportsTeams; this[sportsPreviewFade] = s.sportsPreviewFade; this[sportsTeamResults] = s.sportsTeamResults; this[sportsFocusPreview] = s.sportsFocusPreview
         this[themeLooks] = s.themeLooks.entries.joinToString("|") { "${it.key}=${it.value}" }
         this[liveSubtitlesOn] = s.liveSubtitlesOn
@@ -275,6 +311,8 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
         if (s.parentalWord != null) this[parentalWord] = s.parentalWord else remove(parentalWord)
         this[ageLimit] = s.ageLimit.name
         this[unlockFor] = s.unlockFor.name
+        this[lockUnrated] = s.lockUnrated
+        this[lockSettings] = s.lockSettings
         this[catchUpOn] = s.catchUpOn
         this[holdBackOther] = s.holdBackOther
         this[guideTimeoutMin] = s.guideTimeoutMin
@@ -285,6 +323,7 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
         this[startOnBoot] = s.startOnBoot
         this[interval] = s.epgUpdateIntervalHours
         this[playlistHours] = s.playlistUpdateHours
+        this[serverHours] = s.serverUpdateHours
         this[epgOnStart] = s.epgUpdateOnStart
         this[epgOnPlaylist] = s.epgUpdateOnPlaylistChange
         this[daysToKeep] = s.epgDaysToKeep
@@ -299,10 +338,20 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
         this[showDateTime] = s.showDateTime
         this[showPing] = s.showPing
         this[showRecent] = s.showRecent
+        this[showLiveBadge] = s.showLiveBadge
         this[railHoldJump] = s.railHoldJump
+        this[railHoldSides] = s.railHoldSides
+        this[genreGroups] = s.genreGroups
+        this[onlineSubs] = s.onlineSubs
+        this[globalGroups] = s.globalGroups
+        this[customColours] = s.customColours
+        this[railOtherPlaylists] = s.railOtherPlaylists
+        this[dateFormat] = s.dateFormat.name
+        this[clock12Colon] = s.clock12Colon
+        this[categoriesAz] = s.categoriesAz
         this[wideGuideNames] = s.wideGuideNames
         this[markPlaying] = s.markPlaying
-        this[playlistInPlayer] = s.playlistInPlayer; this[playlistInGuide] = s.playlistInGuide; this[railDocked] = s.railDocked
+        this[playlistInPlayer] = s.playlistInPlayer; this[playlistInGuide] = s.playlistInGuide; this[railDocked] = s.railDocked; this[autoHideMenu] = s.autoHideMenu; this[railOpenOnFocus] = s.railOpenOnFocus
         this[timeshiftMinutes] = s.timeshiftMinutes
         this[multiPip] = s.multiPip
         this[autoplayNext] = s.autoplayNext; this[externalPlayer] = s.externalPlayer
@@ -315,6 +364,7 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
         s.lastLiveEntryKey?.let { this[lastEntry] = it } ?: remove(lastEntry)
         this[recordingOn] = s.recordingOn
         this[recordTo] = s.recordTo.name
+        this[shiftTo] = s.shiftTo.name
         s.recordUsbPath?.let { this[recordUsbPath] = it } ?: remove(recordUsbPath)
         this[startEarly] = s.startEarlyMin
         this[endLate] = s.endLateMin
@@ -326,6 +376,9 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
         // Re-encrypt only when changed: Secrets.encrypt of the same text gives a new ciphertext each time.
         if (org.imdtv.iptvtv.data.security.Secrets.decrypt(this[smbPassword]).orEmpty() != s.smbPassword) {
             this[smbPassword] = org.imdtv.iptvtv.data.security.Secrets.encrypt(s.smbPassword).orEmpty()
+        }
+        if (org.imdtv.iptvtv.data.security.Secrets.decrypt(this[onlineSubsKey]).orEmpty() != s.onlineSubsKey) {
+            this[onlineSubsKey] = org.imdtv.iptvtv.data.security.Secrets.encrypt(s.onlineSubsKey).orEmpty()
         }
     }
 

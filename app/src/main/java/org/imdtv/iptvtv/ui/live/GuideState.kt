@@ -28,7 +28,13 @@ class GuideState internal constructor(
     // Set when an action removes the focused row; once the list updates, focus the row now at that index.
     var refocusOnChange by mutableStateOf(false)
     var previewing by mutableStateOf(previewing)
-    var railOpen by mutableStateOf(false)
+    private var railOpenState by mutableStateOf(false)
+    /** When [railOpen] last became true (uptime ms): the grid tells a rail still taking focus from one that never kept it. */
+    var railOpenedAt = 0L; private set
+    var railOpen: Boolean
+        get() = railOpenState
+        // Opening drops [heldFocus]: a pick or Right out of the rail goes to the guide, not back to the menu it came from.
+        set(v) { if (v && !railOpenState) { railOpenedAt = android.os.SystemClock.uptimeMillis(); heldFocus = null }; railOpenState = v }
     internal var menu by mutableStateOf<GuideMenu?>(null)
     internal var railMove by mutableStateOf<RailMove?>(null)
     /** A channel picked up from its long-press menu: the guide shows [RowMove.order] until OK drops it or Back cancels. */
@@ -91,7 +97,12 @@ fun rememberGuideState(vm: LiveViewModel, previews: Boolean = true): GuideState 
         state.refocus()
     }
     DisposableEffect(Unit) {
-        onDispose { vm.guidePos = GuidePos(vm.focused.value?.id, list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset) }
+        // #137: Back to full screen focuses the playing channel; if the list was scrolled away from it, start on its row instead.
+        onDispose {
+            val row = channels.indexOfFirst { it.id == vm.focused.value?.id }
+            vm.guidePos = if (list.layoutInfo.visibleItemsInfo.none { it.index == row }) null
+                else GuidePos(vm.focused.value?.id, list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
+        }
     }
     // Autoplay on: preview after focus has rested ~700ms (spec §4.1), so scrolling doesn't thrash the stream.
     LaunchedEffect(focused?.id, autoplay) {
@@ -123,7 +134,8 @@ fun rememberGuideState(vm: LiveViewModel, previews: Boolean = true): GuideState 
         runCatching {
             val held = state.heldFocus
             when {
-                state.railOpen -> state.railFocus.requestFocus()
+                // The grid ignores keys while the rail is open: if the rail can't take focus, close it rather than freeze.
+                state.railOpen -> if (!runCatching { state.railFocus.requestFocus(androidx.compose.ui.focus.FocusDirection.Enter) }.getOrDefault(false)) state.railOpen = false
                 held != null -> held.requestFocus()
                 channels.isNotEmpty() -> state.rowFocus.requestFocus()
             }
