@@ -22,8 +22,39 @@ jobs:
         with:
           path: ~/.android/debug.keystore
           key: android-debug-keystore-${{ runner.os }}
+      - name: Decode signing keystore
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$SIGNING_KEYSTORE_BASE64" ]; then
+            echo "Signing secret not configured; using the debug keystore."
+            exit 0
+          fi
+          if [ -z "$SIGNING_KEYSTORE_PASSWORD" ]; then
+            echo "SIGNING_KEYSTORE_PASSWORD must be configured when SIGNING_KEYSTORE_BASE64 is set." >&2
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/skyhd-signing.jks"
+          echo "SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/skyhd-signing.jks" >> "$GITHUB_ENV"
       - name: Assemble debug APK
+        env:
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
         run: ./gradlew assembleDebug
+      - name: Verify APK signature
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$sdk" ]; then
+            echo "Android SDK path not set." >&2
+            exit 1
+          fi
+          apksigner="$(find "$sdk/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)"
+          if [ -z "$apksigner" ]; then
+            echo "apksigner not found in Android SDK build-tools." >&2
+            exit 1
+          fi
+          "$apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk
       - name: Rename debug APK
         run: mv app/build/outputs/apk/debug/app-debug.apk SkyHD-IPTV.apk
       - uses: actions/upload-artifact@v5
