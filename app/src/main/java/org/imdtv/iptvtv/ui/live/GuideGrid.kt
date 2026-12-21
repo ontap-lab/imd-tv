@@ -139,7 +139,7 @@ val XCUBE_GRID = GridStyle(30.dp, 200.dp, 6.dp, 90, 0.dp, FontWeight.Medium, foc
     focusedProgrammeText = Color(0xFF1A3A0E), rowDividers = true)
 
 /** Celestial Plus (spec §6A.4): boxed cells, number first, yellow focus, overflow arrows, 1½ hours. */
-val PLUS_GRID = GridStyle(30.dp, 215.dp, 7.75.dp, 90, 3.dp, FontWeight.Bold, focusedProgramme = Color(0xFFFFD200),
+val PLUS_GRID = GridStyle(30.dp, 215.dp, 7.75.dp, 90, 3.dp, FontWeight.SemiBold, focusedProgramme = Color(0xFFFFD200),
     focusedProgrammeText = Color(0xFF061B44), boxed = true, numberFirst = true, overflowArrows = true)
 
 /** Celestial Retro (spec §6A.5): 10 rows × 1½ hours, bordered royal-blue boxes, bold, yellow focus, navy header on sky. */
@@ -422,19 +422,17 @@ private fun GuideRow(
             val logo = logos?.takeIf { org.imdtv.iptvtv.data.logos.shownLogos(ch, it).isNotEmpty() }
             // A logo keeps the dark cell and gets a focus-coloured border: white logos vanished on the light fill (#23).
             val fill = f && logo == null && !style.sky
-            val focusFill = if (style.boxed) style.focusedProgramme else colors.focus
-            val focusText = if (style.boxed) style.focusedProgrammeText else colors.onFocus
             Row(
                 Modifier.fillMaxSize()
                     // A bordered logo row stays its size: grown, its border's left edge was clipped by the column.
                     .graphicsLayer { val s = if (fill && !style.boxed) 1.03f else 1f; scaleX = s; scaleY = s }
                     .then(if (fill && !style.boxed) Modifier.shadow(14.dp, RoundedCornerShape(5.dp), ambientColor = Color(0xFFA0BEFF), spotColor = Color(0xFFA0BEFF)) else Modifier)
-                    .background(if (moving) Color(0xFFE5A00D) else if (fill) focusFill else colors.cell, if (style.boxed) BOX else PILL)
+                    .background(if (moving) Color(0xFFE5A00D) else if (fill) colors.focus else colors.cell, if (style.boxed) BOX else PILL)
                     .then(if (f && style.sky) Modifier.background(Color(0x40FFFFFF)) else if (f && !fill) Modifier.border(1.5.dp, colors.focus, if (style.boxed) BOX else PILL) else Modifier)
                     .padding(horizontal = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val fg = if (moving) Color.Black else if (fill) focusText else Color.White
+                val fg = if (moving) Color.Black else if (fill) colors.onFocus else Color.White
                 // The focused row scrolls a name too long for its box (issue #5); multi-line names wrap instead.
                 val marquee = f && style.lines == 1 && android.os.Build.VERSION.SDK_INT >= 29 // see Modifier.marquee
                 val number = (ch.customNumber ?: ch.number)?.takeIf { org.imdtv.iptvtv.ui.LocalShowNumbers.current }
@@ -529,7 +527,7 @@ private fun GuideRow(
                         },
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    Text(p.title, fontSize = style.sp(12.5f) * org.imdtv.iptvtv.ui.LocalTitleScale.current, fontWeight = if (focusedNow) FontWeight.Bold else FontWeight.Normal,
+                    Text(p.title, fontSize = style.sp(12.5f) * org.imdtv.iptvtv.ui.LocalTitleScale.current, fontWeight = if (focusedNow) FontWeight.SemiBold else FontWeight.Normal,
                         color = (if (focusedNow) style.focusedProgrammeText else Color.White).copy(alpha = if (past && !focusedNow) .55f else 1f), maxLines = style.lines, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 10.dp))
                 }
             }

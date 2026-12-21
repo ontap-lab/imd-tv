@@ -94,12 +94,12 @@ private fun baseColors(id: ThemeId): ThemeColors = when (id) {
         focus = Color(0xFFFFD200), onFocus = Color(0xFF061B44), accent = Color(0xFFFFD200),
         text = Color.White, muted = Color(0xB3FFFFFF), vodBg = Color(0xFF061B44), vodCard = Color(0xFF0D3478),
     )
-    // Spec §6A.4: light top band, dark grid panel (also the selected tab), yellow focus.
+    // Sky+ HD: deep navy-to-royal-blue backdrop, royal-blue cells, gold focus.
     ThemeId.CELESTIAL_PLUS -> ThemeColors(
-        bg = listOf(Color(0xFF2C64D8), Color(0xFF3F7BEA)),
-        panel = Color(0xFF1A3696), cell = Color(0xFF2550C8), cellDim = Color(0xFF2F5BD4),
-        focus = Color(0xFFF2C94C), onFocus = Color(0xFF0A1A5C), accent = Color(0xFFE5A00D),
-        text = Color.White, muted = Color(0xB3FFFFFF), vodBg = Color(0xFF173A9E), vodCard = Color(0xFF2550C8),
+        bg = listOf(Color(0xFF061B44), Color(0xFF123C8C)),
+        panel = Color(0xF0061B44), cell = Color(0xFF123C8C), cellDim = Color(0xFF0D3478),
+        focus = Color(0xFFFFD200), onFocus = Color(0xFF061B44), accent = Color(0xFFFFD200),
+        text = Color.White, muted = Color(0xB3FFFFFF), vodBg = Color(0xFF061B44), vodCard = Color(0xFF0D3478),
     )
     // Spec §6A.5: pale sky, navy number cells, royal-blue name cells, yellow focus.
     ThemeId.CELESTIAL_RETRO -> ThemeColors(
@@ -156,7 +156,7 @@ data class Theme(val id: ThemeId, val colors: ThemeColors)
 
 fun themeOf(id: ThemeId, colour: ThemeColour = ThemeColour.DEFAULT, dark: Boolean = false, custom: CustomColours? = null) = Theme(id, colorsOf(id, colour, dark, custom))
 
-val LocalTheme = staticCompositionLocalOf { themeOf(ThemeId.CELESTIAL_GLASS) }
+val LocalTheme = staticCompositionLocalOf { themeOf(ThemeId.CELESTIAL_PLUS) }
 
 /** Celestial Glass, Liquid Glass and TV Friend use Inter (the website's font), Teletext the Bedstead teletext font; the others keep the TV's default font. */
 fun themeFont(id: ThemeId): androidx.compose.ui.text.font.FontFamily? = when (id) {

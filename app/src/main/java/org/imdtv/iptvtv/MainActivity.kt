@@ -362,7 +362,7 @@ class MainActivity : ComponentActivity() {
                         Screen.Live, Screen.Vod -> if (themeId == ThemeId.GAMESTATION) {
                             XmbScreen(live, vod, full, app::open, app::openSettings, menuFocus, { menuFocused = it }, searchVm, searchChannel, app::playRecording)
                         } else if (top == Screen.Live) when (themeId) {
-                            ThemeId.CELESTIAL_GLASS, ThemeId.CELESTIAL_PLUS -> PlusGuideScreen(live, nav, full, pingMs)
+                            ThemeId.CELESTIAL_PLUS -> PlusGuideScreen(live, nav, full, pingMs)
                             ThemeId.TELETEXT -> org.imdtv.iptvtv.ui.teletext.TeletextGuideScreen(live, nav, full, menuFocus)
                             ThemeId.TV_FRIEND -> org.imdtv.iptvtv.ui.tvfriend.TvFriendGuideScreen(live, { m ->
                                 org.imdtv.iptvtv.ui.SideNav(tab, selectTab, m.onFocusChanged { menuFocused = it.hasFocus }.autoHide(settings.autoHideMenu, menuFocused), menuFocus, org.imdtv.iptvtv.ui.visibleTabs(settings.recordingOn, settings.sportsTab))

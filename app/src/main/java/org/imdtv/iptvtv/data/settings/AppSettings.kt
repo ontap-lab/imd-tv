@@ -18,7 +18,7 @@ enum class ThemeId(val label: String, @StringRes val labelRes: Int) {
 }
 
 /** A stored theme name this build doesn't know (old SKY_GLASS/MIDNIGHT…, or a newer build's theme) reads as the default. */
-fun themeIdOf(stored: String?): ThemeId = ThemeId.entries.find { it.name == stored } ?: ThemeId.CELESTIAL_GLASS
+fun themeIdOf(stored: String?): ThemeId = ThemeId.entries.find { it.name == stored } ?: ThemeId.CELESTIAL_PLUS
 
 /**
  * Background colour for Celestial Glass and Liquid Glass (Appearance › Theme colour). ARGB stops: [glass] is Celestial
@@ -164,7 +164,7 @@ fun Map<String, Int>.encodeChannelDelays() = entries.joinToString("\n") { "${it.
 enum class VodSort(@StringRes val labelRes: Int) { PLAYLIST(R.string.set_b_vod_sort_playlist), AZ(R.string.set_b_vod_sort_az), ADDED(R.string.set_b_vod_sort_added) }
 
 data class AppSettings(
-    val theme: ThemeId = ThemeId.CELESTIAL_GLASS,
+    val theme: ThemeId = ThemeId.CELESTIAL_PLUS,
     val autoplayOnScroll: Boolean = false,
     val audioDecoder: AudioDecoder = AudioDecoder.SOFTWARE,
     val lastChannelOnStart: Boolean = true,

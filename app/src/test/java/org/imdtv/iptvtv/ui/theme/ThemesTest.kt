@@ -3,17 +3,31 @@ package org.imdtv.iptvtv.ui.theme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.imdtv.iptvtv.data.settings.AppSettings
 import org.imdtv.iptvtv.data.settings.ThemeId
 import org.imdtv.iptvtv.data.settings.ThemeColour
 import org.imdtv.iptvtv.data.settings.themeIdOf
 
 class ThemesTest {
-    @Test fun oldNamesReadAsCelestialGlass() {
+    @Test fun defaultThemeIsCelestialPlus() {
+        assertEquals(ThemeId.CELESTIAL_PLUS, AppSettings().theme)
+    }
+
+    @Test fun oldNamesReadAsCelestialPlus() {
         listOf("SKY_GLASS", "MIDNIGHT", "PLEZY", "CUSTOM", "nonsense", null)
-            .forEach { assertEquals(it, ThemeId.CELESTIAL_GLASS, themeIdOf(it)) }
+            .forEach { assertEquals(it, ThemeId.CELESTIAL_PLUS, themeIdOf(it)) }
     }
 
     @Test fun liquidGlassNameNowReads() = assertEquals(ThemeId.LIQUID_GLASS, themeIdOf("LIQUID_GLASS"))
+
+    @Test fun celestialPlusUsesSkyHdPalette() {
+        val colors = colorsOf(ThemeId.CELESTIAL_PLUS)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF061B44), colors.bg.first())
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF123C8C), colors.bg.last())
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF123C8C), colors.cell)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFFFD200), colors.focus)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF061B44), colors.onFocus)
+    }
 
     /** The default colour matches the Celestial Glass palette. */
     @Test fun defaultColourKeepsGlass() = assertEquals(colorsOf(ThemeId.CELESTIAL_GLASS), colorsOf(ThemeId.CELESTIAL_GLASS, ThemeColour.DEFAULT))
