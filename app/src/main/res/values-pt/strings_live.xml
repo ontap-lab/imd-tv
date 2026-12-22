@@ -8,6 +8,7 @@
     <string name="live_err_drm">Erro de DRM (%1$s): a licença ou as chaves foram recusadas, ou este dispositivo não reproduz este DRM</string>
     <string name="live_err_no_stream_link">O portal não forneceu uma ligação de transmissão</string>
     <string name="live_err_unsupported_format">Formato de transmissão não suportado</string>
+    <string name="live_err_no_video">O servidor não enviou vídeo</string>
     <string name="live_exit_hint">Prima %1$s para sair da aplicação</string>
     <string name="live_from_the_guide">Do guia</string>
     <string name="live_hero_aired_at">%1$s · Emitido às %2$s</string>
@@ -179,4 +180,29 @@
     <string name="tt_fastext_watch">OK Ver</string>
     <string name="tt_fastext_options">Manter OK Opções</string>
     <string name="tt_fastext_menu">Voltar Menu</string>
+    <string name="live_menu_sleep">Temporizador: %1$s</string>
+    <string name="live_sleep_title">Temporizador de desligar</string>
+    <string name="live_sleep_off">Desligado</string>
+    <string name="live_sleep_left">faltam %1$d min</string>
+    <string name="live_sleep_minutes">%1$d minutos</string>
+    <string name="live_sleep_warning">Temporizador: a TV em direto para dentro de 1 minuto</string>
+    <string name="live_menu_source">Fonte</string>
+    <string name="multi_frame_picture">Moldura: à volta da imagem</string>
+    <string name="multi_frame_tile">Moldura: à volta do mosaico</string>
+    <string name="live_menu_audio_track">Áudio: %1$s</string>
+    <string name="live_menu_subtitle_track">Faixa de legendas: %1$s</string>
+    <string name="live_menu_audio_title">Áudio</string>
+    <string name="live_menu_subtitle_title">Faixa de legendas</string>
+    <string name="live_tab_home">Início</string>
+    <string name="osd_time_left">faltam %1$s</string>
+    <string name="osd_ends_at">Termina às %1$s</string>
+    <string name="multi_leave_title">Sair do Multi-Watch?</string>
+    <string name="multi_leave_close">Fechar Multi-Watch</string>
+    <string name="multi_leave_keep">Guardar para depois</string>
+    <string name="live_menu_series">Gravar a série</string>
+    <string name="live_menu_series_title">Gravar a série: %1$s</string>
+    <string name="live_menu_timed">Gravar a uma hora definida</string>
+    <string name="live_menu_timed_start">Começar a gravar às</string>
+    <string name="live_menu_timed_length">A partir das %1$s, gravar durante</string>
+    <string name="live_reminder_switching">Muda às %1$s</string>
 </resources>

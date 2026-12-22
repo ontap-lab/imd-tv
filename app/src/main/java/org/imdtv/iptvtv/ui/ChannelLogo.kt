@@ -30,6 +30,10 @@ import org.imdtv.iptvtv.data.settings.LogoKind
 val LocalShowNumbers = androidx.compose.runtime.staticCompositionLocalOf { true }
 /** Settings › Channels & categories › Hold to jump (#35). */
 val LocalRailHoldJump = androidx.compose.runtime.staticCompositionLocalOf { true }
+/** #203: the channel count beside each category name. */
+val LocalShowCategoryCounts = androidx.compose.runtime.staticCompositionLocalOf { true }
+/** #188: the hold-key hint texts in the guides and category lists. */
+val LocalShowNavHints = androidx.compose.runtime.staticCompositionLocalOf { true }
 /** #129: the rail's hold jump is on Left/Right; their short presses then act on release. */
 val LocalRailHoldSides = androidx.compose.runtime.staticCompositionLocalOf { false }
 
@@ -37,6 +41,8 @@ val LocalRailHoldSides = androidx.compose.runtime.staticCompositionLocalOf { fal
 val LocalTitleScale = androidx.compose.runtime.staticCompositionLocalOf { 1f }
 /** Appearance › Movies & Series › Title size: the same for movie and series titles. */
 val LocalVodTitleScale = androidx.compose.runtime.staticCompositionLocalOf { 1f }
+/** Movies & Series › TMDB ratings: the user's key while it's on (the score line on posters), else null. */
+val LocalTmdbKey = androidx.compose.runtime.staticCompositionLocalOf<String?> { null }
 
 /** Appearance › Live TV › Channel logo size (#80). */
 /** Pause at each end of a scrolling description (Appearance › Live TV). */

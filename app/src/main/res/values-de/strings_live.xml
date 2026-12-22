@@ -8,6 +8,7 @@
     <string name="live_err_drm">DRM-Fehler (%1$s): Lizenz oder Schlüssel wurden abgelehnt, oder dieses Gerät kann dieses DRM nicht abspielen</string>
     <string name="live_err_no_stream_link">Das Portal hat keinen Stream-Link geliefert</string>
     <string name="live_err_unsupported_format">Stream-Format nicht unterstützt</string>
+    <string name="live_err_no_video">Der Server hat kein Video gesendet</string>
     <string name="live_exit_hint">%1$s drücken, um die App zu beenden</string>
     <string name="live_from_the_guide">Aus dem Programm</string>
     <string name="live_hero_aired_at">%1$s · Lief um %2$s</string>
@@ -179,4 +180,29 @@
     <string name="tt_fastext_watch">OK Ansehen</string>
     <string name="tt_fastext_options">OK halten Optionen</string>
     <string name="tt_fastext_menu">Zurück Menü</string>
+    <string name="live_menu_sleep">Sleep-Timer: %1$s</string>
+    <string name="live_sleep_title">Sleep-Timer</string>
+    <string name="live_sleep_off">Aus</string>
+    <string name="live_sleep_left">noch %1$d Min.</string>
+    <string name="live_sleep_minutes">%1$d Minuten</string>
+    <string name="live_sleep_warning">Sleep-Timer: Live-TV stoppt in 1 Minute</string>
+    <string name="live_menu_source">Quelle</string>
+    <string name="multi_frame_picture">Rahmen: um das Bild</string>
+    <string name="multi_frame_tile">Rahmen: um die Kachel</string>
+    <string name="live_menu_audio_track">Audio: %1$s</string>
+    <string name="live_menu_subtitle_track">Untertitelspur: %1$s</string>
+    <string name="live_menu_audio_title">Audio</string>
+    <string name="live_menu_subtitle_title">Untertitelspur</string>
+    <string name="live_tab_home">Start</string>
+    <string name="osd_time_left">noch %1$s</string>
+    <string name="osd_ends_at">Endet um %1$s</string>
+    <string name="multi_leave_title">Multi-Watch verlassen?</string>
+    <string name="multi_leave_close">Multi-Watch schließen</string>
+    <string name="multi_leave_keep">Für später behalten</string>
+    <string name="live_menu_series">Serie aufnehmen</string>
+    <string name="live_menu_series_title">Serie aufnehmen: %1$s</string>
+    <string name="live_menu_timed">Zu fester Zeit aufnehmen</string>
+    <string name="live_menu_timed_start">Aufnahme beginnt um</string>
+    <string name="live_menu_timed_length">Ab %1$s aufnehmen für</string>
+    <string name="live_reminder_switching">Schaltet um %1$s um</string>
 </resources>

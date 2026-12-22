@@ -46,6 +46,7 @@ fun RecordingGroupRows(vm: SettingsViewModel, first: Modifier) {
     val context = LocalContext.current
     var info by remember { mutableStateOf(false) }
     var confirmOff by remember { mutableStateOf(false) }
+    var rules by remember { mutableStateOf(false) }
     var free by remember { mutableStateOf<Long?>(null) }
     val drives = remember(s.recordTo, s.shiftTo) { usbDirs(context) }
     val str = { id: Int -> context.getString(id) }
@@ -61,6 +62,12 @@ fun RecordingGroupRows(vm: SettingsViewModel, first: Modifier) {
     }
     if (s.recordingOn) ChoiceRow(stringResource(R.string.vod_rec_save_recordings_to), stringResource(R.string.vod_rec_save_to_expl), RecStorage.entries, s.recordTo, storeLabel, default = AppSettings().recordTo) { to ->
         if (to == RecStorage.USB && drives.isEmpty()) vm.notice(str(R.string.vod_rec_plug_usb)) else vm.update { it.copy(recordTo = to) }
+    }
+    if (s.recordingOn) SwitchRow(stringResource(R.string.rec_player_buttons), stringResource(R.string.rec_player_buttons_expl), s.recordButtons) { on -> vm.update { it.copy(recordButtons = on) } }
+    if (s.recordingOn) SettingRow(stringResource(R.string.vod_rule_title), stringResource(R.string.vod_rule_expl), null) { rules = true }
+    // Where each Dispatcharr playlist's recordings are made.
+    if (s.recordingOn) vm.providers.collectAsState().value.filter { it.type == org.imdtv.iptvtv.data.db.ProviderType.DISPATCHARR }.forEach { p ->
+        SettingRow(p.name, stringResource(if (p.password.isNullOrBlank()) R.string.dis_box_records else R.string.dis_ready), null) {}
     }
     SettingsHeading(R.string.set_h_live_pause)
     ChoiceRow(stringResource(R.string.set_b_timeshift), stringResource(R.string.set_b_timeshift_expl), listOf(0, 15, 30, 60), s.timeshiftMinutes,
@@ -87,6 +94,7 @@ fun RecordingGroupRows(vm: SettingsViewModel, first: Modifier) {
         }
     }
 
+    if (rules) RecordRulesMenu { rules = false }
     if (info) MenuFrame(stringResource(R.string.vod_rec_before_title), onDismiss = { info = false }) { f ->
         Text(stringResource(R.string.vod_rec_info), fontSize = 14.sp, color = Color.White, modifier = Modifier.padding(bottom = 10.dp))
         MenuItem(stringResource(R.string.vod_ok), Modifier.focusRequester(f)) { info = false; vm.update { it.copy(recordingOn = true) } }
@@ -123,6 +131,9 @@ private fun SmbRows(vm: SettingsViewModel) {
     EditRow(stringResource(R.string.vod_rec_username), stringResource(R.string.vod_rec_username_expl), s.smbUser.ifEmpty { stringResource(R.string.vod_rec_guest) }, s.smbUser, keyboard = KeyboardType.Password) { v -> vm.update { it.copy(smbUser = v) } }
     EditRow(stringResource(R.string.vod_rec_password), stringResource(R.string.vod_rec_password_expl), if (s.smbPassword.isEmpty()) stringResource(R.string.vod_rec_not_set) else "••••••", s.smbPassword,
         keyboard = KeyboardType.Password, secret = true) { v -> vm.update { it.copy(smbPassword = v) } }
+    var browse by remember { mutableStateOf(false) }
+    SettingRow(stringResource(R.string.vod_rec_browse), stringResource(R.string.vod_rec_browse_expl), null) { browse = true }
+    if (browse) SmbBrowser(vm) { browse = false }
     SettingRow(stringResource(R.string.vod_rec_test), stringResource(R.string.vod_rec_test_expl), test) {
         test = str(R.string.vod_rec_testing)
         scope.launch { test = vm.testShare(s)?.let { context.getString(R.string.vod_rec_test_failed, it) } ?: str(R.string.vod_ok) }
@@ -132,3 +143,39 @@ private fun SmbRows(vm: SettingsViewModel) {
 /** A drive's name as Android shows it ("SanDisk", "USB drive"), from the volume holding [dir]. */
 private fun driveName(context: android.content.Context, dir: java.io.File): String =
     context.getSystemService(android.os.storage.StorageManager::class.java).getStorageVolume(dir)?.getDescription(context) ?: dir.path
+
+/** Browse: the server's shares, then folders inside one; "Use this folder" sets the share and folder rows. */
+@Composable
+private fun SmbBrowser(vm: SettingsViewModel, onDone: () -> Unit) {
+    val s by vm.settings.collectAsState()
+    val context = LocalContext.current
+    var share by remember { mutableStateOf<String?>(null) } // null = the list of shares
+    var folder by remember { mutableStateOf("") }
+    var items by remember { mutableStateOf<List<String>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(share, folder) {
+        items = null; error = null
+        try { items = share?.let { vm.smbFolders(s, it, folder) } ?: vm.smbShares(s) }
+        catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; error = context.getString(R.string.vod_rec_test_failed, e.message ?: e::class.simpleName.orEmpty()) }
+    }
+    fun up() { if (folder.isEmpty()) share = null else folder = folder.substringBeforeLast('/', "") }
+    MenuFrame(listOfNotNull(s.smbServer, share, folder.ifEmpty { null }).joinToString(" / "), onDismiss = onDone) { f ->
+        var first = true
+        fun mod() = if (first) { first = false; Modifier.focusRequester(f) } else Modifier
+        // A new list replaces the focused item: focus goes to the new first one.
+        LaunchedEffect(share, folder, items != null, error != null) { androidx.compose.runtime.withFrameNanos { }; runCatching { f.requestFocus() } }
+        if (share != null) {
+            MenuItem(stringResource(R.string.vod_rec_use_folder), mod()) { vm.update { it.copy(smbShare = share!!, smbFolder = folder) }; onDone() }
+            MenuItem(stringResource(R.string.vod_rec_up), mod()) { up() }
+        }
+        when {
+            error != null -> Text(error!!, fontSize = 14.sp, color = Color(0xFFFF8A80), modifier = Modifier.padding(10.dp))
+            items == null -> Text(stringResource(R.string.vod_rec_looking), fontSize = 14.sp, color = Color.White, modifier = Modifier.padding(10.dp))
+            items!!.isEmpty() -> Text(stringResource(R.string.vod_rec_none_here), fontSize = 14.sp, color = Color.White, modifier = Modifier.padding(10.dp))
+            else -> items!!.forEach { name ->
+                MenuItem(name, mod(), more = true) { if (share == null) share = name else folder = if (folder.isEmpty()) name else "$folder/$name" }
+            }
+        }
+        if (share == null && (error != null || items?.isEmpty() == true)) MenuItem(stringResource(R.string.vod_cancel), mod()) { onDone() }
+    }
+}

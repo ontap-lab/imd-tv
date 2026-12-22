@@ -26,8 +26,15 @@ import org.imdtv.iptvtv.data.settings.HeaderSize
 import org.imdtv.iptvtv.data.settings.PlayerClock
 import org.imdtv.iptvtv.data.settings.ThemeId
 import org.imdtv.iptvtv.data.settings.TitleSize
+import org.imdtv.iptvtv.data.settings.TopMenuDim
+import org.imdtv.iptvtv.data.settings.TopMenuStyle
+import org.imdtv.iptvtv.ui.Tab
+import org.imdtv.iptvtv.ui.UNHIDEABLE_TABS
+import org.imdtv.iptvtv.ui.cleanTabName
+import org.imdtv.iptvtv.ui.moveTab
+import org.imdtv.iptvtv.ui.topMenuOrder
 
-private fun AppSettings.glass() = theme == ThemeId.CELESTIAL_GLASS || theme == ThemeId.LIQUID_GLASS
+internal fun AppSettings.glass() = theme == ThemeId.CELESTIAL_GLASS || theme == ThemeId.LIQUID_GLASS
 /** #86/#92: the themes that take Theme colour and mode (the others are their colours by design). */
 private fun AppSettings.colourable() = glass() || theme == ThemeId.GAMESTATION || theme == ThemeId.TV_FRIEND
 
@@ -71,7 +78,15 @@ fun AppearanceAppRows(vm: SettingsViewModel, first: FocusRequester, openers: Map
     if (s.theme != ThemeId.CELESTIAL_Q) SwitchRow(stringResource(R.string.set_a_auto_hide_menu), stringResource(R.string.set_a_auto_hide_menu_expl), s.autoHideMenu) { on -> vm.update { it.copy(autoHideMenu = on) } }
     val dt = ChannelPage.DATE_TIME
     SettingRow(stringResource(dt.titleRes), stringResource(dt.explanationRes), "›", Modifier.focusRequester(openers.getValue(dt))) { onOpen(dt) }
+    if (s.glass()) {
+        val tm = ChannelPage.TOP_MENU
+        SettingRow(stringResource(tm.titleRes), stringResource(tm.explanationRes), "›", Modifier.focusRequester(openers.getValue(tm))) { onOpen(tm) }
+    }
     SwitchRow(stringResource(R.string.set_b_show_ping), stringResource(R.string.set_b_show_ping_expl), s.showPing) { on -> vm.update { it.copy(showPing = on) } }
+    SettingsHeading(R.string.set_h_general)
+    SwitchRow(stringResource(R.string.set_a_nav_hints), stringResource(R.string.set_a_nav_hints_expl), s.showNavHints) { on -> vm.update { it.copy(showNavHints = on) } }
+    SettingsHeading(R.string.set_h_category_list)
+    SwitchRow(stringResource(R.string.set_a_category_counts), stringResource(R.string.set_a_category_counts_expl), s.showCategoryCounts) { on -> vm.update { it.copy(showCategoryCounts = on) } }
     var confirmReset by remember { mutableStateOf(false) }
     val resetNotice = stringResource(R.string.set_b_appearance_reset)
     SettingsHeading(R.string.set_h_reset)
@@ -101,7 +116,7 @@ fun AppearanceLiveRows(vm: SettingsViewModel, first: FocusRequester) {
     if (s.theme == ThemeId.TV_FRIEND) SwitchRow(stringResource(R.string.set_a_rail_docked), stringResource(R.string.set_a_rail_docked_expl), s.railDocked, f) { on -> vm.update { it.copy(railDocked = on) } }
     SwitchRow(stringResource(R.string.set_a_multi_line), stringResource(R.string.set_a_multi_line_expl), s.multiLineGuide, if (s.glass() || s.theme == ThemeId.TV_FRIEND) Modifier else f) { on -> vm.update { it.copy(multiLineGuide = on) } }
     SettingsHeading(R.string.set_h_channel_names)
-    SwitchRow(stringResource(R.string.set_a_wide_names), stringResource(R.string.set_a_wide_names_expl), s.wideGuideNames) { on -> vm.update { it.copy(wideGuideNames = on) } }
+    ChoiceRow(stringResource(R.string.set_a_wide_names), stringResource(R.string.set_a_wide_names_expl), org.imdtv.iptvtv.data.settings.ChannelWidth.entries, s.channelWidth, { stringResource(it.labelRes) }, default = AppSettings().channelWidth) { v -> vm.update { it.copy(channelWidth = v) } }
     SwitchRow(stringResource(R.string.set_a_mark_playing), stringResource(R.string.set_a_mark_playing_expl), s.markPlaying) { on -> vm.update { it.copy(markPlaying = on) } }
     SettingsHeading(R.string.set_h_playlist_name)
     SwitchRow(stringResource(R.string.set_a_playlist_guide), stringResource(R.string.set_a_playlist_guide_expl), s.playlistInGuide) { on -> vm.update { it.copy(playlistInGuide = on) } }
@@ -120,6 +135,69 @@ fun AppearanceVodRows(vm: SettingsViewModel, first: FocusRequester) {
     val s by vm.settings.collectAsState()
     ChoiceRow(stringResource(R.string.set_a_vod_rows), stringResource(R.string.set_a_vod_rows_expl), listOf(false, true), s.vodTwoRows, { if (it) stringResource(R.string.set_a_vod_rows_2) else stringResource(R.string.set_a_vod_rows_1) }, Modifier.focusRequester(first), default = AppSettings().vodTwoRows, onPick = { v -> vm.update { it.copy(vodTwoRows = v) } })
     ChoiceRow(stringResource(R.string.set_a_title_size), stringResource(R.string.set_a_title_size_vod_expl), TitleSize.entries, s.vodTitleSize, { stringResource(it.labelRes) }, default = AppSettings().vodTitleSize, onPick = { v -> vm.update { it.copy(vodTitleSize = v) } })
+}
+
+/** Appearance › App › Top Menu (glass themes): the bar's look, then each tab under its heading: rename, position, show. */
+@Composable
+fun TopMenuRows(vm: SettingsViewModel, first: FocusRequester) {
+    val s by vm.settings.collectAsState()
+    val d = AppSettings()
+    androidx.compose.foundation.layout.Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+    ChoiceRow(stringResource(R.string.set_a_top_style), stringResource(R.string.set_a_top_style_expl), TopMenuStyle.entries, s.topMenuStyle, { stringResource(it.labelRes) }, Modifier.focusRequester(first), default = d.topMenuStyle) { v -> vm.update { it.copy(topMenuStyle = v) } }
+    ChoiceRow(stringResource(R.string.set_a_top_dim), stringResource(R.string.set_a_top_dim_expl), TopMenuDim.entries, s.topMenuDim, { stringResource(it.labelRes) }, default = d.topMenuDim) { v -> vm.update { it.copy(topMenuDim = v) } }
+    SwitchRow(stringResource(R.string.set_a_top_open_highlight), stringResource(R.string.set_a_top_open_highlight_expl), s.topMenuOpenOnHighlight) { on -> vm.update { it.copy(topMenuOpenOnHighlight = on) } }
+    // Each tab under its own heading with its rows always shown (user, 18 Dec: folding them open felt clunky).
+    val order = topMenuOrder(s.topMenuOrder)
+    val names = order.map { o -> s.topMenuNames[o.name] ?: stringResource(o.labelRes) }
+    order.forEachIndexed { at, t ->
+        // Keyed by tab, so a moved tab's rows (and the focus on its Position row) go with it.
+        androidx.compose.runtime.key(t) {
+            val usual = stringResource(t.labelRes)
+            val custom = s.topMenuNames[t.name]
+            SettingsHeading(custom ?: usual)
+            EditRow(stringResource(R.string.set_a_top_rename), stringResource(R.string.set_a_top_rename_expl), custom ?: usual, custom.orEmpty()) { typed ->
+                val n = cleanTabName(typed)
+                vm.update { it.copy(topMenuNames = if (n == null) it.topMenuNames - t.name else it.topMenuNames + (t.name to n)) }
+            }
+            ChoiceRow(stringResource(R.string.set_a_top_position), stringResource(R.string.set_a_top_move_expl, at + 1, order.size), order.indices.toList(), at, { i -> "${i + 1}  ${names[i]}" }) { to ->
+                vm.update { it.copy(topMenuOrder = moveTab(it.topMenuOrder, t, to)) }
+            }
+            val locked = t in UNHIDEABLE_TABS
+            SwitchRow(stringResource(R.string.set_a_top_show), if (locked) stringResource(R.string.set_a_top_always) else "", locked || t.name !in s.topMenuHidden, enabled = !locked) { on ->
+                vm.update { it.copy(topMenuHidden = if (on) it.topMenuHidden - t.name else it.topMenuHidden + t.name) }
+            }
+        }
+    }
+    SettingsHeading(R.string.set_h_reset)
+    SettingRow(stringResource(R.string.set_a_top_reset), stringResource(R.string.set_a_top_reset_expl), null) {
+        vm.update { it.copy(topMenuOrder = d.topMenuOrder, topMenuNames = d.topMenuNames, topMenuHidden = d.topMenuHidden, topMenuStyle = d.topMenuStyle, topMenuDim = d.topMenuDim, topMenuOpenOnHighlight = d.topMenuOpenOnHighlight) }
+    }
+    }
+}
+
+/** Settings › Home (glass themes): each row under its own heading, shown or not and its position; then the preview. */
+@Composable
+fun HomeRows(vm: SettingsViewModel, first: FocusRequester) {
+    val s by vm.settings.collectAsState()
+    val order = org.imdtv.iptvtv.data.settings.homeRowOrder(s.homeOrder)
+    val titles = org.imdtv.iptvtv.data.settings.HOME_ROWS.toMap()
+    val names = order.map { stringResource(titles.getValue(it)) }
+    SwitchRow(stringResource(R.string.home_page_on), stringResource(R.string.home_page_on_expl), s.homeOn, Modifier.focusRequester(first)) { on -> vm.update { it.copy(homeOn = on) } }
+    if (!s.homeOn) return
+    // In Home's order (Multi-Watch's card last, where it always sits). Keyed by row, so a moved row's focus goes with it.
+    (order + "multiview").forEachIndexed { i, key ->
+        androidx.compose.runtime.key(key) {
+            SettingsHeading(stringResource(titles.getValue(key)))
+            SwitchRow(stringResource(R.string.set_a_home_show), stringResource(R.string.set_a_home_row_expl), key !in s.homeHidden) { on ->
+                vm.update { it.copy(homeHidden = if (on) it.homeHidden - key else it.homeHidden + key) }
+            }
+            if (key in order) ChoiceRow(stringResource(R.string.set_a_top_position), stringResource(R.string.set_a_home_position_expl, i + 1, order.size), order.indices.toList(), i,
+                { n -> "${n + 1}  ${names[n]}" }) { to -> vm.update { it.copy(homeOrder = org.imdtv.iptvtv.data.settings.moveHomeRow(it.homeOrder, key, to)) } }
+        }
+    }
+    // Home's preview follows the guide's Autoplay on Scroll: the same switch, shown here too so it can be found.
+    SettingsHeading(R.string.set_h_playing)
+    SwitchRow(stringResource(R.string.set_b_autoplay_title), stringResource(R.string.set_b_autoplay_expl), s.autoplayOnScroll) { on -> vm.update { it.copy(autoplayOnScroll = on) } }
 }
 
 /** Appearance › Date and time. */
@@ -144,22 +222,25 @@ fun DateTimeRows(vm: SettingsViewModel, first: FocusRequester) {
     ChoiceRow(stringResource(R.string.set_a_player_clock), stringResource(R.string.set_a_player_clock_expl), PlayerClock.entries, s.playerClock, { stringResource(it.labelRes) }, default = AppSettings().playerClock) { c ->
         vm.update { it.copy(playerClock = c) }
     }
+    SwitchRow(stringResource(R.string.set_a_overlay_recents), stringResource(R.string.set_a_overlay_recents_expl), s.showOverlayRecents) { on -> vm.update { it.copy(showOverlayRecents = on) } }
 }
 
-/** A picture of [t]'s guide beside the theme list. */
+/** A picture of [t]'s guide: beside the theme list here, and on first run's theme page. */
+internal fun themePreviewRes(t: ThemeId) = when (t) {
+    ThemeId.CELESTIAL_GLASS -> R.drawable.theme_preview_celestial_glass
+    ThemeId.CELESTIAL_PLUS -> R.drawable.theme_preview_celestial_plus
+    ThemeId.CELESTIAL_RETRO -> R.drawable.theme_preview_celestial_retro
+    ThemeId.TV_FRIEND -> R.drawable.theme_preview_tv_friend
+    ThemeId.LIQUID_GLASS -> R.drawable.theme_preview_liquid_glass
+    ThemeId.XCUBE_180 -> R.drawable.theme_preview_xcube_180
+    ThemeId.GAMESTATION -> R.drawable.theme_preview_gamestation
+    ThemeId.TELETEXT -> R.drawable.theme_preview_teletext
+    ThemeId.CELESTIAL_Q -> R.drawable.theme_preview_celestial_q
+}
+
 @Composable
 private fun ThemePreview(t: ThemeId) = androidx.compose.foundation.Image(
-    androidx.compose.ui.res.painterResource(when (t) {
-        ThemeId.CELESTIAL_GLASS -> R.drawable.theme_preview_celestial_glass
-        ThemeId.CELESTIAL_PLUS -> R.drawable.theme_preview_celestial_plus
-        ThemeId.CELESTIAL_RETRO -> R.drawable.theme_preview_celestial_retro
-        ThemeId.TV_FRIEND -> R.drawable.theme_preview_tv_friend
-        ThemeId.LIQUID_GLASS -> R.drawable.theme_preview_liquid_glass
-        ThemeId.XCUBE_180 -> R.drawable.theme_preview_xcube_180
-        ThemeId.GAMESTATION -> R.drawable.theme_preview_gamestation
-        ThemeId.TELETEXT -> R.drawable.theme_preview_teletext
-        ThemeId.CELESTIAL_Q -> R.drawable.theme_preview_celestial_q
-    }),
+    androidx.compose.ui.res.painterResource(themePreviewRes(t)),
     contentDescription = null,
     modifier = androidx.compose.ui.Modifier.width(480.dp).height(270.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)),
 )

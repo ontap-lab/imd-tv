@@ -20,8 +20,8 @@ android {
         // 25: Fire Stick 4K 1st gen (Fire OS 6 = Android 7.1) said "problem parsing the package" at 26 (#30).
         minSdk = 25
         targetSdk = 35
-        versionCode = 22
-        versionName = "1.2.1"
+        versionCode = 27
+        versionName = "1.3.0"
     }
 
     // Release key, kept outside the repo: ~/.config/iptv-tv/keystore.properties (storeFile, storePassword, keyAlias,
@@ -60,6 +60,14 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+        }
+        // TV testing only (assembleTvTest): release without R8, ~minutes instead of ~30. Same id and key, so install -r works over a release.
+        // Never shipped: real releases and testers' APKs stay assembleRelease.
+        create("tvTest") {
+            initWith(getByName("release"))
+            isMinifyEnabled = false
+            isShrinkResources = false
+            matchingFallbacks += "release"
         }
     }
 

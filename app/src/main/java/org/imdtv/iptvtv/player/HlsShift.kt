@@ -20,7 +20,8 @@ import java.io.RandomAccessFile
 interface LiveBuffer {
     /** This stream can't be kept (storage full, or a form of HLS that isn't handled): it must be played without it. */
     val broken: Boolean
-    fun close()
+    /** The thread whose end means the provider's connection is closed. */
+    fun close(): Thread
 }
 
 /**
@@ -213,9 +214,10 @@ class HlsShift(private val files: ShiftFiles, private val http: DataSource.Facto
                 reading(DataSpec(uri, s.byteRangeOffset + seg.written, left)) { source ->
                     val out = try { files.writer(seg.name) } catch (e: IOException) { throw storage(e) }
                     out.use {
-                        val buf = ByteArray(64 * 1024)
+                        val buf = ByteArray(maxOf(64 * 1024, files.chunk))
+                        val reader = ChunkReader(source, files.chunk)
                         while (!closed) {
-                            val n = source.read(buf, 0, buf.size)
+                            val n = reader.read(buf)
                             if (n == C.RESULT_END_OF_INPUT) break
                             try { out.write(seg.written, buf, 0, n) } catch (e: IOException) { throw storage(e) }
                             synchronized(lock) { seg.written += n; lock.notifyAll() }
@@ -325,16 +327,17 @@ class HlsShift(private val files: ShiftFiles, private val http: DataSource.Facto
         override fun close() { uri = null; bytes = null; seg = null; file?.close(); file = null }
     }
 
-    override fun close() {
+    override fun close(): Thread {
         closed = true
         synchronized(lock) { lock.notifyAll() }
         pump.interrupt()
         // As Timeshift: the interrupt doesn't end a read blocked in the socket, and the account may allow only one connection.
         Thread({
-            pump.join(300)
+            pump.join(100)
             if (pump.isAlive) { runCatching { current?.close() }; pump.join(5_000) }
             runCatching { files.deleteAll() }
         }, "hls-shift-close").apply { isDaemon = true }.start()
+        return pump
     }
 
     companion object {

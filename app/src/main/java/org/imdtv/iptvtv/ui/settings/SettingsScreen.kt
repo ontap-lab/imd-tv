@@ -1,5 +1,6 @@
 package org.imdtv.iptvtv.ui.settings
 
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import org.imdtv.iptvtv.data.settings.encodeDpadKeys
 import androidx.compose.ui.draw.alpha
@@ -64,14 +65,20 @@ import org.imdtv.iptvtv.ui.FocusBox
 
 /** The left list, in the order a new user meets them (layout agreed 15 Dec, private/SETTINGS-LAYOUT-PROPOSAL.md). */
 enum class SettingsGroup(val title: String, @StringRes val labelRes: Int) {
-    PLAYLISTS("Playlists & servers", R.string.set_b_group_playlists_servers), LIVE("Live TV", R.string.set_b_live_tv), EPG("TV guide (EPG)", R.string.set_b_group_epg),
+    PLAYLISTS("Playlists & servers", R.string.set_b_group_playlists_servers),
+    // User, 18 Dec: Home's rows get a group of their own (glass themes only, which have the Home tab).
+    HOME("Home", R.string.set_a_page_home), LIVE("Live TV", R.string.set_b_live_tv), EPG("TV guide (EPG)", R.string.set_b_group_epg),
     CHANNELS("Channels & categories", R.string.set_b_group_channels), VOD("Movies & Series", R.string.set_b_group_vod),
     RECORDING("Recording & live pause", R.string.set_b_group_recording), PICTURE("Picture & sound", R.string.set_b_group_picture),
     APPEARANCE("Appearance", R.string.set_b_group_appearance), REMOTE("Remote control", R.string.set_b_group_remote),
-    PARENTAL("Parental controls", R.string.set_b_parental), SPORTS("SportsHub", R.string.live_tab_sports), SYSTEM("App", R.string.set_b_group_system),
+    PARENTAL("Parental controls", R.string.set_b_parental), SPORTS("SportsHub", R.string.live_tab_sports),
+    SYSTEM("App", R.string.set_b_group_system),
     // User, 15 Dec: Backup & sync and About back in groups of their own.
     BACKUP("Backup & sync", R.string.set_b_group_backup), ABOUT("About", R.string.set_b_group_about),
 }
+
+/** The groups listed: Home only in the themes with a Home page. */
+fun settingsGroups(home: Boolean) = SettingsGroup.entries.filter { home || it != SettingsGroup.HOME }
 
 @OptIn(ExperimentalComposeUiApi::class)
 /** Left: groups. Right: the focused group's rows. Back in the rows returns to the groups; Back there pops the screen. */
@@ -199,12 +206,12 @@ fun SettingsScreen(vm: SettingsViewModel, onAddPlaylist: () -> Unit, onEditPlayl
             Text(stringResource(R.string.set_b_settings), fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
                 modifier = Modifier.width(292.dp).padding(start = if (glassy) 12.dp else 0.dp))
             Text(stringResource(group.labelRes), fontSize = 20.sp, color = Color.White, modifier = Modifier.weight(1f).padding(start = if (glassy) 16.dp else 0.dp))
-            AppLogo(Modifier.size(64.dp))
+            AppLogo(Modifier.height(26.dp))
         }
         Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
             // Scrolls: Xcube's short frame clipped the last group (About).
             Column(Modifier.width(260.dp).glass().padding(if (LocalGlassBackdrop.current != null) 12.dp else 0.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                SettingsGroup.entries.forEach { g ->
+                settingsGroups(s.theme.hasHome).forEach { g ->
                     FocusBox(
                         onClick = { runCatching { rowsFocus.requestFocus() } },
                         modifier = if (g == group) Modifier.focusRequester(groupFocus) else Modifier,
@@ -293,23 +300,42 @@ fun SettingsScreen(vm: SettingsViewModel, onAddPlaylist: () -> Unit, onEditPlayl
                         SwitchRow(stringResource(R.string.set_b_ok_full), stringResource(R.string.set_b_ok_full_expl),
                             s.okFullScreen) { on -> vm.update { it.copy(okFullScreen = on) } }
                         SwitchRow(stringResource(R.string.set_b_catch_up), stringResource(R.string.set_b_catch_up_expl), s.catchUpOn) { on -> vm.update { it.copy(catchUpOn = on) } }
+                        if (s.catchUpOn) SwitchRow(stringResource(R.string.set_b_left_hold_catch_up), stringResource(R.string.set_b_left_hold_catch_up_expl), s.leftHoldCatchUp) { on -> vm.update { it.copy(leftHoldCatchUp = on) } }
+                        SwitchRow(stringResource(R.string.set_b_catch_up_category), stringResource(R.string.set_b_catch_up_category_expl), s.showCatchUpCategory) { on -> vm.update { it.copy(showCatchUpCategory = on) } }
                         SwitchRow(stringResource(R.string.set_b_live_badge), stringResource(R.string.set_b_live_badge_expl), s.showLiveBadge) { on -> vm.update { it.copy(showLiveBadge = on) } }
                         SwitchRow(stringResource(R.string.set_b_last_channel), stringResource(R.string.set_b_last_channel_expl), s.lastChannelOnStart) { on ->
                             vm.update { it.copy(lastChannelOnStart = on) }
                         }
                         SettingsHeading(R.string.set_h_tv_guide)
+                        SwitchRow(stringResource(R.string.set_b_wrap_list), stringResource(R.string.set_b_wrap_list_expl), s.wrapChannelList) { on -> vm.update { it.copy(wrapChannelList = on) } }
+                        SwitchRow(stringResource(R.string.set_b_reminder_switch), stringResource(R.string.set_b_reminder_switch_expl), s.reminderSwitch) { on -> vm.update { it.copy(reminderSwitch = on) } }
                         ChoiceRow(stringResource(R.string.set_b_guide_timeout), stringResource(R.string.set_b_guide_timeout_expl), listOf(0, 1, 2, 5, 10, 30), s.guideTimeoutMin,
                             { if (it == 0) stringResource(R.string.set_b_off) else stringResource(R.string.set_b_minutes, it) }, default = 0) { v -> vm.update { it.copy(guideTimeoutMin = v) } }
                     }
                     SettingsGroup.EPG -> EpgGroupRows(vm, first, Modifier.focusRequester(sourcesOpener)) { park(); sourcesOpen = true }
                     SettingsGroup.CHANNELS -> ChannelGroupRows(vm, first, openers) { park(); page = it }
                     SettingsGroup.VOD -> {
+                        SettingsHeading(R.string.set_h_vod_layout, top = false)
                         SwitchRow(stringResource(R.string.set_b_vod_tabs), stringResource(R.string.set_b_vod_tabs_expl), s.vodTabs, first) { on -> vm.update { it.copy(vodTabs = on) } }
                         ChoiceRow(stringResource(R.string.set_b_vod_sort), stringResource(R.string.set_b_vod_sort_expl), org.imdtv.iptvtv.data.settings.VodSort.entries, s.vodSort,
                             { stringResource(it.labelRes) }, default = AppSettings().vodSort) { v -> vm.update { it.copy(vodSort = v) } }
                         SwitchRow(stringResource(R.string.set_b_vod_all_one), stringResource(R.string.set_b_vod_all_one_expl), s.vodAllOneList) { on -> vm.update { it.copy(vodAllOneList = on) } }
+                        SettingsHeading(R.string.set_h_vod_categories)
+                        SwitchRow(stringResource(R.string.set_b_vod_recent), stringResource(R.string.set_b_vod_recent_expl), s.vodRecentlyAdded) { on -> vm.update { it.copy(vodRecentlyAdded = on) } }
+                        // Trending and the automatic library come from TMDB: without a key they say where to add one.
+                        val noKey = s.tmdbKey.isBlank()
+                        SwitchRow(stringResource(R.string.set_b_vod_trending), stringResource(if (noKey) R.string.set_b_needs_tmdb_key else R.string.set_b_vod_trending_expl), s.vodTrending) { on ->
+                            vm.update { it.copy(vodTrending = on) }; vm.startAutoLibrary(s.copy(vodTrending = on)) }
+                        SwitchRow(stringResource(R.string.set_b_auto_library), stringResource(if (noKey) R.string.set_b_needs_tmdb_key else R.string.set_b_auto_library_expl), s.vodAutoLibrary) { on ->
+                            vm.update { it.copy(vodAutoLibrary = on) }; vm.startAutoLibrary(s.copy(vodAutoLibrary = on)) }
+                        if (s.vodAutoLibrary) SwitchRow(stringResource(R.string.set_b_auto_library_all), stringResource(R.string.set_b_auto_library_all_expl), s.vodAutoLibraryAll) { on -> vm.update { it.copy(vodAutoLibraryAll = on) } }
+                        SettingsHeading(R.string.set_h_vod_playing)
                         SwitchRow(stringResource(R.string.set_b_autoplay_next), stringResource(R.string.set_b_autoplay_next_expl), s.autoplayNext) { on -> vm.update { it.copy(autoplayNext = on) } }
                         SwitchRow(stringResource(R.string.set_b_external_player), stringResource(R.string.set_b_external_player_expl), s.externalPlayer) { on -> vm.update { it.copy(externalPlayer = on) } }
+                        // User, 21 Dec: TMDB is a page of Movies & Series, not a group of its own.
+                        SettingsHeading(R.string.set_h_vod_tmdb)
+                        val tmdb = ChannelPage.TMDB
+                        SettingRow(stringResource(tmdb.titleRes), stringResource(tmdb.explanationRes), "›", Modifier.focusRequester(openers.getValue(tmdb))) { park(); page = tmdb }
                     }
                     SettingsGroup.RECORDING -> org.imdtv.iptvtv.recording.RecordingGroupRows(vm, first)
                     SettingsGroup.PICTURE -> {
@@ -327,20 +353,26 @@ fun SettingsScreen(vm: SettingsViewModel, onAddPlaylist: () -> Unit, onEditPlayl
                         ChoiceRow(stringResource(R.string.set_b_buffer), stringResource(R.string.set_b_buffer_expl), listOf(0, 5, 10, 15, 30), s.bufferSeconds,
                             { if (it == 0) stringResource(R.string.set_b_buffer_default) else stringResource(R.string.set_b_buffer_s, it) },
                             ) { v -> vm.update { it.copy(bufferSeconds = v) } } // no "(Default)" tag: the option is already called Default
+                        ChoiceRow(stringResource(R.string.set_b_skip_forward), stringResource(R.string.set_b_skip_forward_expl), listOf(0, 10, 15, 30, 60), s.skipForwardS,
+                            { if (it == 0) stringResource(R.string.set_b_buffer_default) else stringResource(R.string.set_b_buffer_s, it) }) { v -> vm.update { it.copy(skipForwardS = v) } }
+                        ChoiceRow(stringResource(R.string.set_b_skip_back), stringResource(R.string.set_b_skip_back_expl), listOf(0, 5, 10, 15, 30), s.skipBackS,
+                            { if (it == 0) stringResource(R.string.set_b_buffer_default) else stringResource(R.string.set_b_buffer_s, it) }) { v -> vm.update { it.copy(skipBackS = v) } }
+                        SwitchRow(stringResource(R.string.set_b_media_keys_skip), stringResource(R.string.set_b_media_keys_skip_expl), s.mediaKeysSkip) { on -> vm.update { it.copy(mediaKeysSkip = on) } }
                         val subs = ChannelPage.SUBTITLES
                         SettingRow(stringResource(subs.titleRes), stringResource(subs.explanationRes), "›", Modifier.focusRequester(openers.getValue(subs))) { park(); page = subs }
                     }
+                    SettingsGroup.HOME -> HomeRows(vm, rowsFocus)
                     SettingsGroup.APPEARANCE -> PageRows(listOf(ChannelPage.APPEARANCE_APP, ChannelPage.APPEARANCE_LIVE, ChannelPage.APPEARANCE_VOD), vm, rowsFocus, openers) { park(); page = it }
                     SettingsGroup.REMOTE -> {
                         SettingsHeading(R.string.set_h_full_screen, top = false)
-                        val watching = ChannelPage.WATCHING
-                        SettingRow(stringResource(watching.titleRes), stringResource(watching.explanationRes), "›", first.focusRequester(openers.getValue(watching))) { park(); page = watching }
+                        WatchingRows(vm, rowsFocus)
                         SettingsHeading(R.string.set_h_tv_guide)
                         ChoiceRow(stringResource(R.string.set_b_back_guide), stringResource(R.string.set_b_back_guide_expl),
                             listOf(0, 1, 2), if (s.backToFullScreen) 2 else if (s.backToCategories) 1 else 0,
                             { stringResource(when (it) { 2 -> R.string.set_b_go_fullscreen; 1 -> R.string.set_b_go_categories; else -> R.string.set_b_go_menu }) }, default = 0) { v ->
                             vm.update { it.copy(backToFullScreen = v == 2, backToCategories = v == 1) } }
                         SwitchRow(stringResource(R.string.set_b_hold_back), stringResource(R.string.set_b_hold_back_expl), s.holdBackOther) { on -> vm.update { it.copy(holdBackOther = on) } }
+                        SwitchRow(stringResource(R.string.set_b_hold_back_playing), stringResource(R.string.set_b_hold_back_playing_expl), s.holdBackToPlaying) { on -> vm.update { it.copy(holdBackToPlaying = on) } }
                         SwitchRow(stringResource(R.string.set_a_rail_open_on_focus), stringResource(R.string.set_a_rail_open_on_focus_expl), s.railOpenOnFocus) { on -> vm.update { it.copy(railOpenOnFocus = on) } }
                         // #129: Off / Up and down / Left and right, kept as the two switches it was built from.
                         ChoiceRow(stringResource(R.string.set_a_rail_hold_jump), stringResource(R.string.set_a_rail_hold_jump_expl), listOf(0, 1, 2),
@@ -396,8 +428,11 @@ fun SettingsScreen(vm: SettingsViewModel, onAddPlaylist: () -> Unit, onEditPlayl
 }
 /** A sub-heading over related rows, as on the EPG sources page (user, 15 Dec). [top] false for a page's first. */
 @Composable
-fun SettingsHeading(@StringRes res: Int, top: Boolean = true) =
-    Text(stringResource(res), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White, modifier = Modifier.padding(top = if (top) 16.dp else 0.dp))
+fun SettingsHeading(@StringRes res: Int, top: Boolean = true) = SettingsHeading(stringResource(res), top)
+
+@Composable
+fun SettingsHeading(text: String, top: Boolean = true) =
+    Text(text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White, modifier = Modifier.padding(top = if (top) 16.dp else 0.dp))
 
 /** Playback › Subtitles: movies & series (with their language) and live TV. */
 @Composable
@@ -428,6 +463,13 @@ fun SubtitleRows(vm: SettingsViewModel, first: FocusRequester) {
             if (s.onlineSubsKey.isEmpty()) stringResource(R.string.set_b_not_set) else "••••••", s.onlineSubsKey, secret = true) { k ->
             vm.update { it.copy(onlineSubsKey = k.trim()) }
         }
+        // #199: the key is long to type with a remote; the same phone form as Add playlist sends it.
+        var phone by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+        SettingRow(stringResource(R.string.set_b_use_phone), stringResource(R.string.set_b_online_subs_key_expl), null) { phone = !phone }
+        if (phone) PhoneFormQr("subtitlekey", stringResource(R.string.set_b_online_subs_key), emptyList(), "",
+            listOf(org.imdtv.iptvtv.data.support.PhoneField("key", stringResource(R.string.set_b_online_subs_key), secret = true)),
+            onSubmit = { form -> form["key"]?.trim()?.takeIf { it.isNotEmpty() }?.let { k -> vm.update { it.copy(onlineSubsKey = k) } } },
+            Modifier.fillMaxWidth().padding(top = 6.dp), done = stringResource(R.string.set_b_phone_key_done))
     }
 }
 
@@ -519,7 +561,7 @@ private fun StartOnBootRow(on: Boolean, modifier: Modifier = Modifier, onToggle:
     }
 }
 
-/** Remote control › While watching full screen: each arrow's own action (#21). A saved old "Change channel with" pair shows here as the arrows' actions. */
+/** Remote control › Full screen: each arrow's own action (#21). A saved old "Change channel with" pair shows here as the arrows' actions. */
 @Composable
 fun WatchingRows(vm: SettingsViewModel, first: FocusRequester) {
     val s by vm.settings.collectAsState()

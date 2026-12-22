@@ -166,13 +166,15 @@ private fun QColumn(nav: QNav, live: LiveViewModel, preview: @Composable (Modifi
     Box(Modifier.width(QCOL).fillMaxHeight().background(colors.panel).drawBehind {
         drawRect(Q_DIVIDER, Offset(size.width - 1.dp.toPx(), 0f), Size(1.dp.toPx(), size.height))
     }) {
-        AppLogo(Modifier.padding(start = Q_IN, top = 16.dp).size(40.dp))
+        AppLogo(Modifier.padding(start = Q_IN, top = 16.dp).height(18.dp))
         // Own lines, right-aligned beside the logo: a long date format sat over the logo on one line with the time.
         if (settings.showDate) Text(dayDate(now), fontSize = 11.sp, color = Color.White, maxLines = 1, softWrap = false,
             modifier = Modifier.padding(start = Q_IN, top = 60.dp, end = 12.dp))
-        Column(Modifier.align(Alignment.TopEnd).padding(start = Q_IN + 48.dp, top = 14.dp, end = 14.dp), horizontalAlignment = Alignment.End) {
+        Column(Modifier.align(Alignment.TopEnd).padding(start = Q_IN + 74.dp, top = 14.dp, end = 14.dp), horizontalAlignment = Alignment.End) {
             if (settings.showDateTime) Text(clockTime(now), fontSize = 16.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1)
             nav.pingMs?.let { Text(if (it < 0) stringResource(R.string.live_ping_offline) else stringResource(R.string.q_ping, it), fontSize = 11.sp, color = colors.muted, maxLines = 1) }
+            if (settings.playlistInGuide) live.playlistName.collectAsState().value?.let {
+                Text(it, fontSize = 11.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         val box = Modifier.padding(start = Q_IN, top = Q_PREVIEW_TOP).size(Q_PREVIEW_W, Q_PREVIEW_H)
         Box(box.background(Color(0x40000000)), contentAlignment = Alignment.Center) {
@@ -274,7 +276,7 @@ private fun QGuide(vm: LiveViewModel, nav: QNav, onFullScreen: (ChannelEntity) -
         QHero(vm, Modifier.padding(start = QCOL + 26.dp, top = 12.dp, end = 30.dp).height(172.dp).clipToBounds())
         // The hint sits above Today and the times (user, 15 Dec).
         // Top right, in white: easy to miss on the left (user, 15 Dec).
-        Text(stringResource(R.string.live_press_left).trim(), fontSize = 12.sp, color = Color.White.copy(alpha = .85f), maxLines = 1,
+        if (org.imdtv.iptvtv.ui.LocalShowNavHints.current) Text(stringResource(R.string.live_press_left).trim(), fontSize = 12.sp, color = Color.White.copy(alpha = .85f), maxLines = 1,
             modifier = Modifier.align(Alignment.TopEnd).padding(end = 40.dp, top = 186.dp))
         // Left at the start: the menu; held: the categories, in the column (user, 15 Dec: Left opening the categories every time wasn't intuitive).
         GuideGrid(vm, state, Q_GRID, onFullScreen, pastOnly = catchUp, onLeftAtStart = { if (catsShown) state.railOpen = true else runCatching { nav.menuFocus.requestFocus() } }, onHoldLeft = { state.railOpen = true }, rows = 8,
@@ -345,7 +347,7 @@ private fun QHome(live: LiveViewModel, vod: VodViewModel, nav: QNav, onOpen: (Vo
             if (h is VodItem) Box { HomeBackdrop(details[h.detailKey]?.backdrop ?: h.poster) }
             Column(Modifier.padding(start = 20.dp, top = 40.dp).width(420.dp)) {
                 title?.let { Text(it, fontSize = 24.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                desc?.let { Text(it, fontSize = 13.sp, lineHeight = 18.sp, color = Color.White, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 14.dp)) }
+                desc?.let { org.imdtv.iptvtv.ui.ScrollingText(it, fontSize = 13.sp, lineHeight = 18.sp, color = Color.White, maxLines = 4, modifier = Modifier.padding(top = 14.dp)) }
             }
             val rows = listOfNotNull(
                 movies?.takeIf { it.isNotEmpty() }?.let { R.string.q_home_movies to it },

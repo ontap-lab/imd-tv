@@ -286,4 +286,46 @@ class EpgMatcherTest {
         assertEquals(null, link(uk)) // unmatched beats another country's schedule
         assertEquals("dunya.uk", link(dunya)?.xmltvId) // the channel's own country word still falls away
     }
+
+    @Test
+    fun wantedKeepsOnlyChannelsAShownChannelCanUse() = runTest {
+        channel("1", "UK: SKY SPORT ACTION")
+        channel("2", "BBC One", tvgId = "bbc1.uk")
+        val hidden = channel("3", "Comedy Central")
+        db.channelDao().upsert(listOf(db.channelDao().byProvider(p).single { it.id == hidden }.copy(hidden = true)))
+        val keep = EpgMatcher(db).wanted(p)(listOf("SkySp.Action.uk" to "SkySp Action", "bbc1.uk" to "BBC 1", "cc.uk" to "Comedy Central", "rai1.it" to "Rai 1"))
+        assertEquals(setOf("SkySp.Action.uk", "bbc1.uk"), keep) // by alias, by tvg-id; not the hidden channel's, not one nobody has
+    }
+
+    /** UK1 lists "SkySp Golf" and "SkySp Golf HD": the same channel twice is no ambiguity (21 Dec: Sport On Now had no pictures). */
+    @Test
+    fun shortNameTakesTheFirstWhenOnlyTheQualityDiffers() = runTest {
+        channel("1", "UK: SKY SPORT GOLF")
+        val keep = EpgMatcher(db).wanted(p)(listOf("SkySp.Golf.HD.uk" to "SkySp Golf HD", "SkySp.Golf.uk" to "SkySp Golf", "SkySp.Action.uk" to "SkySp Action"))
+        assertEquals(setOf("SkySp.Golf.HD.uk", "SkySp.Golf.uk"), keep) // both: only one of them may have programmes
+    }
+
+    /** UK1's "SkySp Racing" has no programmes, "SkySp Racing HD" has: the one on air wins, whatever the file's order. */
+    @Test fun shortNameVariantOnAirWins() = runTest {
+        val now = 1_000_000_000L; val hour = 3_600_000L
+        val share = db.epgDao().insertSource(EpgSourceEntity(providerId = p, url = "http://share/uk.xml.gz", priority = 0,
+            origin = org.imdtv.iptvtv.data.db.ORIGIN_EPGSHARE))
+        xmltv(share, "SkySp.Racing.uk", "SkySp Racing"); xmltv(share, "SkySp.Racing.HD.uk", "SkySp Racing HD")
+        programme(share, "SkySp.Racing.HD.uk", now - hour, now + hour)
+        val c = channel("1", "UK: SKY SPORT RACING")
+        EpgMatcher(db, now = { now }).rematch(p, listOf(GuideKind.OPEN_SOURCE))
+        assertEquals("SkySp.Racing.HD.uk", link(c)!!.xmltvId)
+    }
+
+    /** "SKY SPORT CKRECKT": the playlist's guide knows it by its tvg-id and names it properly; that name finds the pictures. */
+    @Test
+    fun aMisspeltChannelGetsItsFillByTheNameItsGuideHas() = runTest {
+        val own = source(0)
+        val open = db.epgDao().insertSource(EpgSourceEntity(providerId = p, url = "http://open/uk.xml", priority = 1, origin = org.imdtv.iptvtv.data.db.ORIGIN_EPGSHARE))
+        xmltv(own, "cricket.own", "Sky Sports Cricket"); xmltv(open, "Sky.Sports.Cricket.uk", "Sky Sports Cricket")
+        val c = channel("1", "SKY SPORT CKRECKT", tvgId = "cricket.own")
+        val m = EpgMatcher(db); m.rematch(p, listOf(GuideKind.PLAYLIST, GuideKind.OPEN_SOURCE))
+        assertEquals(EpgLinkEntity(c, own, "cricket.own", manual = false, fillSourceId = open, fillXmltvId = "Sky.Sports.Cricket.uk"), link(c))
+        assertEquals(setOf("Sky.Sports.Cricket.uk"), m.wanted(p)(listOf("Sky.Sports.Cricket.uk" to "Sky Sports Cricket", "rai1.it" to "Rai 1"))) // and the import keeps its programmes
+    }
 }

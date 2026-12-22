@@ -9,7 +9,7 @@ import org.imdtv.iptvtv.data.model.Kind
 import org.imdtv.iptvtv.data.model.StreamFormat
 
 enum class ProviderType {
-    XTREAM, M3U, STALKER, PLEX, JELLYFIN, STREMIO, EMBY, SMB;
+    XTREAM, M3U, DISPATCHARR, STALKER, PLEX, JELLYFIN, STREMIO, EMBY, SMB;
     /** Added under Settings › Media servers: Movies + Series only, no form, not in file backups. */
     val mediaServer get() = this == PLEX || this == JELLYFIN || this == STREMIO || this == EMBY || this == SMB
 }
@@ -78,6 +78,8 @@ data class CategoryEntity(
     @ColumnInfo(defaultValue = "PLAYLIST") val sortBy: SortBy = SortBy.PLAYLIST,
     /** Parental controls: everything in it needs the PIN (hold OK on it › Enable Parental Lock). */
     @ColumnInfo(defaultValue = "0") val parentalLock: Boolean = false,
+    /** The user's name for it (hold OK on it › Rename); [name] stays the provider's. */
+    val customName: String? = null,
 )
 
 @Entity(
@@ -233,6 +235,8 @@ data class EpgChannelEntity(
     val displayName: String,
     val normalisedName: String,
     val icon: String?,
+    /** The kind of programmes the guide gives it (a Genre's name), for the automatic guide; null when the guide doesn't say. */
+    val genre: String? = null,
 )
 
 @Entity(
@@ -269,6 +273,9 @@ data class EpgLinkEntity(
     val sourceId: Long,
     val xmltvId: String,
     val manual: Boolean,
+    /** The open-source guide's match, when it's enabled but not the guide used: fills missing pictures and gaps (user, 18 Dec). */
+    val fillSourceId: Long? = null,
+    val fillXmltvId: String? = null,
 ) {
     /** #54 Remove guide: a manual link to nothing, so the matcher and sibling borrowing leave the channel without a guide. */
     val isNoGuide get() = xmltvId.isEmpty()

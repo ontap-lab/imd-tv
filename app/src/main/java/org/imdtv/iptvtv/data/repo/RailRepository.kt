@@ -1,8 +1,11 @@
 package org.imdtv.iptvtv.data.repo
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import org.imdtv.iptvtv.data.catalogue.cleaned
 import org.imdtv.iptvtv.data.catalogue.parseStripList
@@ -28,8 +31,8 @@ sealed interface RailEntry {
         override val key get() = "g${group.id}"
         override val title get() = group.name
     }
-    /** #124: every playlist category of one [genre] together. */
-    data class Genres(val genre: Genre, val categoryIds: List<Long>) : RailEntry {
+    /** #124: every playlist category of one [genre] together; or the automatic guide's own [channelIds], in order. */
+    data class Genres(val genre: Genre, val categoryIds: List<Long>, val channelIds: List<Long>? = null) : RailEntry {
         override val key get() = "genre:${genre.name}"
         override val title get() = genre.name
         override val titleRes get() = genre.titleRes
@@ -43,7 +46,9 @@ sealed interface RailEntry {
 
 data class RailItem(val entry: RailEntry, val count: Int)
 
-class RailRepository(private val db: AppDatabase) {
+class RailRepository(private val db: AppDatabase, /** #190 Favourites per playlist. */ private val ownFavourites: Flow<Boolean> = kotlinx.coroutines.flow.flowOf(false)) {
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun favourites(providerId: Long) = ownFavourites.flatMapLatest { db.channelDao().observeFavourites(providerId, it) }
     /**
      * Top user categories, Favourites, Recently watched, Catch-up, normal user categories, visible provider categories, bottom
      * user categories (each set in sortOrder, then name); empty entries are left out.
@@ -51,10 +56,10 @@ class RailRepository(private val db: AppDatabase) {
     fun rail(providerId: Long, globalGroups: Boolean = false): Flow<List<RailItem>> = combine(
         db.providerDao().observe(providerId).map { parseStripList(it?.categoryStrip.orEmpty()) }.distinctUntilChanged(),
         railRaw(providerId, globalGroups),
-    ) { strip, items -> if (strip.isEmpty()) items else items.map { i -> (i.entry as? RailEntry.Provider)?.let { RailItem(RailEntry.Provider(it.category.cleaned(strip)), i.count) } ?: i } }
+    ) { strip, items -> items.map { i -> (i.entry as? RailEntry.Provider)?.let { RailItem(RailEntry.Provider(it.category.cleaned(strip)), i.count) } ?: i } }
 
     private fun railRaw(providerId: Long, globalGroups: Boolean): Flow<List<RailItem>> = combine(
-        combine(db.channelDao().observeFavourites(providerId), db.recentDao().observe(providerId), db.channelDao().observeCatchUpCount(providerId).distinctUntilChanged(), ::Triple),
+        combine(favourites(providerId), db.recentDao().observe(providerId), db.channelDao().observeCatchUpCount(providerId).distinctUntilChanged(), ::Triple),
         if (globalGroups) db.customGroupDao().observeGlobal(providerId) else db.customGroupDao().observe(providerId),
         if (globalGroups) db.customGroupDao().observeCountsAll() else db.customGroupDao().observeCounts(providerId),
         db.categoryDao().observeVisible(providerId, Kind.LIVE),
@@ -74,13 +79,24 @@ class RailRepository(private val db: AppDatabase) {
         }.filter { it.count > 0 }
     }
 
+    private fun inOrder(ids: List<Long>): Flow<List<ChannelEntity>> {
+        if (ids.isEmpty()) return kotlinx.coroutines.flow.flowOf(emptyList())
+        val at = ids.withIndex().associate { (i, id) -> id to i }
+        return combine(ids.chunked(org.imdtv.iptvtv.data.db.SQL_CHUNK).map { db.channelDao().observeShown(it) }) { it.toList().flatten().sortedBy { c -> at[c.id] } }
+    }
+
+    /** The automatic guide's categories ([autoGenres]); worked out off the main thread, again only when a channel's details change. */
+    fun autoGuide(providerId: Long, country: String): Flow<List<RailItem>> = db.channelDao().observeAutoRows(providerId).distinctUntilChanged()
+        .conflate().map { autoGenres(it, country, org.imdtv.iptvtv.data.catalogue.tvCountry()) }.flowOn(kotlinx.coroutines.Dispatchers.Default)
+
     fun channels(providerId: Long, entry: RailEntry): Flow<List<ChannelEntity>> = when (entry) {
-        RailEntry.Favourites -> db.channelDao().observeFavourites(providerId)
+        RailEntry.Favourites -> favourites(providerId)
         RailEntry.Recent -> db.recentDao().observe(providerId)
         RailEntry.CatchUp -> db.channelDao().observeCatchUp(providerId)
         is RailEntry.Custom -> db.customGroupDao().observeChannels(entry.group.id)
         is RailEntry.Provider -> db.channelDao().observeByCategory(entry.category.id)
-        is RailEntry.Genres -> if (entry.categoryIds.isEmpty()) kotlinx.coroutines.flow.flowOf(emptyList())
+        is RailEntry.Genres -> if (entry.channelIds != null) inOrder(entry.channelIds)
+            else if (entry.categoryIds.isEmpty()) kotlinx.coroutines.flow.flowOf(emptyList())
             else combine(entry.categoryIds.map { db.channelDao().observeByCategory(it) }) { it.toList().flatten() }
     }
 }

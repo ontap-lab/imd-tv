@@ -1,5 +1,6 @@
 package org.imdtv.iptvtv.ui
 
+import androidx.compose.ui.graphics.toArgb
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -16,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.border
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,7 +62,8 @@ private val OK = setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter)
 fun PlayerScreen(player: PlayerManager, title: String, liveVm: LiveViewModel? = null, onGuide: () -> Unit = {}, matchFrameRate: Boolean = false, showClock: Boolean = false,
                  aspect: VideoAspect = VideoAspect.AUTO, onCategories: () -> Unit = onGuide, onSettings: () -> Unit = {},
                  /** Where the episode's intro is, in ms: Skip intro shows while inside it (#71). */ intro: LongRange? = null,
-                 /** The episode playing has one after it (#71): its button shows near the end. */ next: NextUp? = null) {
+                 /** The episode playing has one after it (#71): its button shows near the end. */ next: NextUp? = null,
+                 /** 1.3 glass themes, movies and series: "2022 · Drama · ★ 7.7" for the info shown with the controls; null = none. */ glassInfo: String? = null) {
     val live = liveVm != null
     val context = androidx.compose.ui.platform.LocalContext.current
     if (matchFrameRate) MatchFrameRate(player, context as? android.app.Activity)
@@ -73,10 +76,11 @@ fun PlayerScreen(player: PlayerManager, title: String, liveVm: LiveViewModel? = 
     var failure by remember { mutableStateOf<Pair<Long?, String>?>(null) }
     val shownName by androidx.compose.runtime.rememberUpdatedState(if (live) name else title) // the zapped-to channel, not the first
     // The view model's value, not the composed one: a zap sets it, then plays, before the next recomposition.
-    LaunchedEffect(Unit) { player.errors.collect { failure = liveVm?.focused?.value?.id to context.getString(R.string.live_err_cant_play, shownName, org.imdtv.iptvtv.player.playErrorText(context, it)) } }
+    LaunchedEffect(Unit) { player.errors.collect { e -> failure = e?.let { liveVm?.focused?.value?.id to context.getString(R.string.live_err_cant_play, shownName, org.imdtv.iptvtv.player.playErrorText(context, it)) } } }
     val error = failure?.takeIf { it.first == focused?.id }?.second
 
     var overlay by remember { mutableStateOf(false) }
+    var controlsShown by remember { mutableStateOf(false) } // Media3's controls (movies and series)
     var lastKey by remember { mutableLongStateOf(0L) }
     var menuOpen by remember { mutableStateOf(false) }
     val keys = remember { FocusRequester() }
@@ -113,7 +117,12 @@ fun PlayerScreen(player: PlayerManager, title: String, liveVm: LiveViewModel? = 
     val shifting = player.shifting.collectAsState().value && live
     val held = remember { ScanHold() }
     fun mediaKey(e: androidx.compose.ui.input.key.KeyEvent): Boolean {
-        if (e.key == Key.MediaRewind || e.key == Key.MediaFastForward) return held.key(e, if (e.key == Key.MediaRewind) -1 else 1, player)
+        if (e.key == Key.MediaRewind || e.key == Key.MediaFastForward) {
+            val dir = if (e.key == Key.MediaRewind) -1 else 1
+            if (!(shifting && player.mediaKeysSkip)) return held.key(e, dir, player)
+            if (e.type == KeyEventType.KeyDown) player.shiftBy(dir * player.skipMs(dir, org.imdtv.iptvtv.ui.live.SEEK_STEP_MS))
+            return true
+        }
         val act: () -> Unit = when (e.key) {
             Key.MediaPlayPause -> ({ player.shiftPause(player.player.playWhenReady) })
             Key.MediaPause -> ({ player.shiftPause(true) })
@@ -123,19 +132,27 @@ fun PlayerScreen(player: PlayerManager, title: String, liveVm: LiveViewModel? = 
         if (e.type == KeyEventType.KeyDown) act()
         return true
     }
+    // #202: FF/RW in movies and series step by Settings' amounts once set (else Media3's own 15 s / 5 s).
+    fun vodSkip(e: androidx.compose.ui.input.key.KeyEvent): Boolean {
+        val dir = when (e.key) { Key.MediaFastForward -> 1; Key.MediaRewind -> -1; else -> return false }
+        if (player.skipMs(dir, 0) == 0L) return false
+        if (e.type == KeyEventType.KeyDown) player.player.run { seekTo((currentPosition + dir * player.skipMs(dir, 0)).coerceIn(0, duration.takeIf { it > 0 } ?: Long.MAX_VALUE)) }
+        return true
+    }
     // Leaving full screen: the channel plays on (behind live) in the guide's preview.
     androidx.compose.runtime.DisposableEffect(live) { onDispose { if (live) player.shiftPause(false) } }
 
     Box(
         Modifier.fillMaxSize().background(Color.Black)
-            .onPreviewKeyEvent { lastKey = System.nanoTime(); (shifting || live && it.key == Key.MediaRewind) && mediaKey(it) || liveVm?.numberKey(it, true) == true },
+            .onPreviewKeyEvent { lastKey = System.nanoTime(); (shifting || live && it.key == Key.MediaRewind) && mediaKey(it) || !live && vodSkip(it) || liveVm?.numberKey(it, true) == true },
     ) {
         // 16:9 / 4:3: the view is boxed to that shape and the picture stretched to fill it; Fill zooms and crops.
         val box = when (aspect) { VideoAspect.WIDE -> 16f / 9; VideoAspect.STANDARD -> 4f / 3; else -> null }
+        val ring = org.imdtv.iptvtv.ui.theme.LocalTheme.current.colors.focus.toArgb()
         AndroidView(
             factory = { ctx -> VodPlayerView(ctx) { skip.value }.also {
                 it.useController = !live
-                if (!live) { insetControls(it); it.setShowSubtitleButton(true); keepFocusWhenControlsHide(it) } // shown beside the cog only when the file has subtitles
+                if (!live) { insetControls(it); styleControls(it, ring); it.setShowSubtitleButton(true); keepFocusWhenControlsHide(it) { v -> controlsShown = v } } // shown beside the cog only when the file has subtitles
                 player.attach(it)
                 if (live) it.isFocusable = false else it.requestFocus()
             } },
@@ -147,6 +164,7 @@ fun PlayerScreen(player: PlayerManager, title: String, liveVm: LiveViewModel? = 
             onRelease = { player.detach(it) },
             modifier = if (box == null) Modifier.fillMaxSize() else Modifier.align(Alignment.Center).fillMaxHeight().aspectRatio(box, matchHeightConstraintsFirst = true),
         )
+        if (glassInfo != null && controlsShown) GlassVodInfo(player, title, glassInfo, showClock)
         if (inIntro && intro != null) Text(androidx.compose.ui.res.stringResource(org.imdtv.iptvtv.R.string.vod_skip_intro), fontSize = 15.sp, color = Color.Black,
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 110.dp).background(Color.White, RoundedCornerShape(8.dp))
                 .onTouchTap { skip.value?.invoke() }.padding(horizontal = 18.dp, vertical = 9.dp))
@@ -210,6 +228,12 @@ fun PlayerScreen(player: PlayerManager, title: String, liveVm: LiveViewModel? = 
                 when {
                     // A parental-locked channel: OK asks for the PIN again instead of opening the overlay.
                     e.key in OK -> { if (e.type == KeyEventType.KeyUp) liveVm.lockedChannel.value?.let { liveVm.preview(it) } ?: run { overlay = true }; true }
+                    // #202: paused, Left/Right skip through what live pause kept; playing, they keep their usual action.
+                    shifting && !player.player.playWhenReady && (e.key == Key.DirectionLeft || e.key == Key.DirectionRight) -> {
+                        val dir = if (e.key == Key.DirectionLeft) -1 else 1
+                        if (e.type == KeyEventType.KeyDown) player.shiftBy(dir * player.skipMs(dir, org.imdtv.iptvtv.ui.live.SEEK_STEP_MS))
+                        true
+                    }
                     // Catch-up channel: Left acts on key-up, and held it jumps 30 s back into catch-up of the programme on now.
                     e.key == Key.DirectionLeft && focused?.hasCatchUp == true -> {
                         if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount > 0) { if (!leftHeld[0]) { leftHeld[0] = true; liveVm.jumpBack(focused) } }
@@ -228,7 +252,7 @@ fun PlayerScreen(player: PlayerManager, title: String, liveVm: LiveViewModel? = 
                     else -> false
                 }
             })
-            if (overlay) LiveOverlay(liveVm, onGuide = onGuide, onPick = { liveVm.switchTo(it); overlay = false }, onMenuOpen = { menuOpen = it })
+            if (overlay) LiveOverlay(liveVm, showClock, onGuide = onGuide, onPick = { liveVm.switchTo(it); overlay = false }, onMenuOpen = { menuOpen = it })
         }
         if (player.buffering.collectAsState().value && error == null) Spinner(Modifier.align(Alignment.Center), size = 40.dp)
         // Playing behind live, the badge shows only for a while after a key or the overlay (#79): the overlay's LIVE button still tells.
@@ -331,6 +355,30 @@ private fun PlayerClock(modifier: Modifier) {
         style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 6f)))
 }
 
+/** 1.3 glass themes: over Media3's controls, the title, year · genre · rating and badges top left; the clock and when it ends top right. */
+@Composable
+private fun GlassVodInfo(player: PlayerManager, title: String, meta: String, showClock: Boolean) {
+    val formats by player.formats.collectAsState()
+    val now by androidx.compose.runtime.produceState(System.currentTimeMillis()) { while (true) { delay(1_000); value = System.currentTimeMillis() } }
+    val left = player.player.duration.takeIf { it > 0 }?.let { it - player.player.currentPosition }
+    Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to Color(0xB3000000), .3f to Color.Transparent))) {
+        androidx.compose.foundation.layout.Column(Modifier.align(Alignment.TopStart).padding(start = 48.dp, top = 28.dp)) {
+            Text(title, fontSize = 26.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = Color.White, maxLines = 1)
+            if (meta.isNotEmpty()) Text(meta, fontSize = 13.sp, color = Color.White.copy(alpha = .8f), modifier = Modifier.padding(top = 4.dp))
+            androidx.compose.foundation.layout.Row(Modifier.padding(top = 6.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+                org.imdtv.iptvtv.player.badges(formats).forEach { b ->
+                    Text(b, fontSize = 10.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = Color.White,
+                        modifier = Modifier.border(1.dp, Color(0xB3FFFFFF), RoundedCornerShape(3.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
+                }
+            }
+        }
+        androidx.compose.foundation.layout.Column(Modifier.align(Alignment.TopEnd).padding(end = 48.dp, top = 26.dp), horizontalAlignment = Alignment.End) {
+            if (showClock) Text(clockTime(now), fontSize = 20.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = Color.White)
+            left?.let { Text(androidx.compose.ui.res.stringResource(R.string.osd_ends_at, clockTime(now + it)), fontSize = 12.sp, color = Color.White.copy(alpha = .8f)) }
+        }
+    }
+}
+
 /** Moves the controller's bottom bar (cog, time) and time bar into the TV-safe area; the dark backdrop stays full-screen. */
 private fun insetControls(view: PlayerView) {
     val d = view.resources.displayMetrics.density
@@ -342,11 +390,63 @@ private fun insetControls(view: PlayerView) {
     }
 }
 
+/**
+ * User, 21 Dec: the movie player's controls as Live TV's: round buttons (white when focused, the play button ringed in the
+ * theme's focus colour) and the bottom bar rounded like the top menu, for every theme. Only the library's views are restyled,
+ * so what they do and how focus moves between them stay the library's.
+ */
+private fun styleControls(view: PlayerView, ring: Int) {
+    val d = view.resources.displayMetrics.density
+    fun px(dp: Number) = (dp.toFloat() * d).toInt()
+    val white = android.graphics.Color.WHITE
+    val faint = 0 // user, 21 Dec: no fill until focused (white)
+    fun oval(fill: Int, stroke: Int? = null) = android.graphics.drawable.GradientDrawable().apply {
+        shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(fill); stroke?.let { setStroke(px(2), it) }
+    }
+    fun circle(ringed: Boolean) = android.graphics.drawable.StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_focused), oval(white))
+        addState(intArrayOf(), oval(faint, ring.takeIf { ringed }))
+    }
+    val tint = android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(android.graphics.Color.BLACK, white))
+    fun round(v: android.view.View, size: Int, ringed: Boolean = false) {
+        v.background = circle(ringed)
+        (v.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp -> lp.width = px(size); lp.height = px(size); lp.leftMargin = px(7); lp.rightMargin = px(7); v.layoutParams = lp }
+    }
+    listOf(androidx.media3.ui.R.id.exo_prev to 46, androidx.media3.ui.R.id.exo_play_pause to 56, androidx.media3.ui.R.id.exo_next to 46,
+        androidx.media3.ui.R.id.exo_subtitle to 38, androidx.media3.ui.R.id.exo_settings to 38).forEach { (id, size) ->
+        view.findViewById<android.widget.ImageButton>(id)?.let { b ->
+            round(b, size, ringed = true); b.imageTintList = tint
+            b.scaleType = android.widget.ImageView.ScaleType.FIT_CENTER; b.setPadding(px(size * .26f), px(size * .26f), px(size * .26f), px(size * .26f))
+        }
+    }
+    // Rewind / forward (layout-v23; minSdk 25): the arrow is the button's foreground and the "5" / "15" its text, both larger
+    // than the library's so the number reads on a TV (user, 21 Dec), and black on the white focused circle as the icons.
+    listOf(androidx.media3.ui.R.id.exo_rew_with_amount, androidx.media3.ui.R.id.exo_ffwd_with_amount).forEach { id ->
+        view.findViewById<android.widget.Button>(id)?.let { b ->
+            round(b, 46, ringed = true)
+            b.foreground?.let { b.foreground = android.graphics.drawable.InsetDrawable(it, px(4)) }
+            b.foregroundTintList = tint; b.setTextColor(tint)
+            b.textSize = 11f; b.typeface = android.graphics.Typeface.DEFAULT_BOLD
+            b.gravity = android.view.Gravity.CENTER; b.setPadding(0, px(3), 0, 0); b.includeFontPadding = false
+        }
+    }
+    view.findViewById<android.view.View>(androidx.media3.ui.R.id.exo_bottom_bar)?.background = null // user, 21 Dec: no box under the time and buttons
+    // The picture stays clear: a shade at the bottom only (as Live TV's), not the whole screen dimmed; the buttons sit above the time bar.
+    view.findViewById<android.view.View>(androidx.media3.ui.R.id.exo_controls_background)?.background = android.graphics.drawable.GradientDrawable(
+        android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0, 0, 0x99000000.toInt(), 0xE6000000.toInt()))
+    view.findViewById<android.view.View>(androidx.media3.ui.R.id.exo_center_controls)?.let { c ->
+        (c.layoutParams as? android.widget.FrameLayout.LayoutParams)?.let { lp ->
+            lp.gravity = android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL; lp.bottomMargin = px(118); c.layoutParams = lp
+        }
+    }
+}
+
 /** When the controls hide with focus on one of their buttons (subtitles, cog), Android drops focus and the D-pad goes
  *  nowhere; hand it back to the player view so the next key shows the controls again. */
-fun keepFocusWhenControlsHide(view: PlayerView) {
+fun keepFocusWhenControlsHide(view: PlayerView, onShown: (Boolean) -> Unit = {}) {
     view.isFocusable = true
     view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v ->
+        onShown(v == android.view.View.VISIBLE)
         if (v != android.view.View.VISIBLE && !view.isFocused) view.requestFocus()
     })
 }
@@ -356,7 +456,13 @@ fun keepFocusWhenControlsHide(view: PlayerView) {
 /** OK presses [skip] while it's offered and the controls are hidden: the view keeps the focus, which the D-pad needs to bring the controls back. */
 private class VodPlayerView(context: android.content.Context, private val skip: () -> (() -> Unit)?) : PlayerView(context) {
     private var swallowUp = false
+    private var backHid = false
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        // Back with the controls up hides them; the next Back leaves the video. Here, not a BackHandler: the activity's own one comes first.
+        if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) backHid = useController && isControllerFullyVisible
+            if (backHid) { if (event.action == android.view.KeyEvent.ACTION_UP) { hideController(); backHid = false }; return true }
+        }
         val ok = event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == android.view.KeyEvent.KEYCODE_ENTER || event.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
         if (ok && event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             swallowUp = false

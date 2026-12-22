@@ -1,5 +1,6 @@
 package org.imdtv.iptvtv.ui.live
 
+import androidx.compose.foundation.layout.height
 import org.imdtv.iptvtv.ui.onSwipe
 import androidx.compose.ui.res.stringResource
 import org.imdtv.iptvtv.R
@@ -152,9 +153,9 @@ internal fun Rail(
         if (!docked && !inColumn) Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.live_categories_header), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = LocalTheme.current.colors.muted, letterSpacing = 2.sp,
                 modifier = Modifier.weight(1f))
-            AppLogo(Modifier.size(60.dp))
+            AppLogo(Modifier.height(22.dp))
         }
-        if (move == null && org.imdtv.iptvtv.ui.LocalRailHoldJump.current) Text(stringResource(if (org.imdtv.iptvtv.ui.LocalRailHoldSides.current) R.string.live_rail_jump_hint_sides else R.string.live_rail_jump_hint), fontSize = 11.sp, color = LocalTheme.current.colors.muted,
+        if (move == null && org.imdtv.iptvtv.ui.LocalRailHoldJump.current && org.imdtv.iptvtv.ui.LocalShowNavHints.current) Text(stringResource(if (org.imdtv.iptvtv.ui.LocalRailHoldSides.current) R.string.live_rail_jump_hint_sides else R.string.live_rail_jump_hint), fontSize = 11.sp, color = LocalTheme.current.colors.muted,
             modifier = Modifier.padding(bottom = 8.dp))
         if (move != null) Text(stringResource(R.string.live_rail_move_hint), fontSize = 11.sp, color = LocalTheme.current.colors.muted,
             modifier = Modifier.padding(bottom = 8.dp))
@@ -188,7 +189,7 @@ internal fun Rail(
                             fontWeight = if (docked && rc.entry.key == selectedKey) FontWeight.SemiBold else null,
                             overflow = if (f) TextOverflow.Clip else TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f).then(if (f) Modifier.marquee(RAIL_MARQUEE_TIMES) else Modifier))
-                        Text(rc.count.toString(), fontSize = 11.sp, color = if (f || isMoving) fg else LocalTheme.current.colors.muted)
+                        if (org.imdtv.iptvtv.ui.LocalShowCategoryCounts.current) Text(rc.count.toString(), fontSize = 11.sp, color = if (f || isMoving) fg else LocalTheme.current.colors.muted)
                     }
                 }
             }
@@ -248,7 +249,7 @@ fun CategoryRail(vm: LiveViewModel, state: GuideState, menu: androidx.compose.ui
     }) { picking = false }
     Box(modifier) {
         Rail(rail.orEmpty(), entry?.key, state.railFocus, state.railMove,
-            keepKey = when (val m = state.menu) { is GuideMenu.Category -> "c${m.cat.id}"; is GuideMenu.CopyTo -> "c${m.cat.id}"; is GuideMenu.CopyToNew -> "c${m.cat.id}"; is GuideMenu.Group -> "g${m.g.id}"; else -> null },
+            keepKey = when (val m = state.menu) { is GuideMenu.Category -> "c${m.cat.id}"; is GuideMenu.CopyTo -> "c${m.cat.id}"; is GuideMenu.CopyToNew -> "c${m.cat.id}"; is GuideMenu.RenameCategory -> "c${m.cat.id}"; is GuideMenu.Group -> "g${m.g.id}"; else -> null },
             focusKey = state.railFocusKey,
             onFocusKeyDone = { state.railFocusKey = null },
             onPick = { vm.select(it); state.railOpen = false },

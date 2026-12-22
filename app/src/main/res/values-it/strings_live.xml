@@ -8,6 +8,7 @@
     <string name="live_err_drm">Errore DRM (%1$s): licenza o chiavi rifiutate, oppure questo dispositivo non supporta questo DRM</string>
     <string name="live_err_no_stream_link">Il portale non ha fornito un link allo stream</string>
     <string name="live_err_unsupported_format">Formato dello stream non supportato</string>
+    <string name="live_err_no_video">Il server non ha inviato alcun video</string>
     <string name="live_exit_hint">Premi %1$s per uscire dall\'applicazione</string>
     <string name="live_from_the_guide">Dalla guida</string>
     <string name="live_hero_aired_at">%1$s · Trasmesso alle %2$s</string>
@@ -179,4 +180,29 @@
     <string name="tt_fastext_watch">OK Guarda</string>
     <string name="tt_fastext_options">OK lungo Opzioni</string>
     <string name="tt_fastext_menu">Indietro Menu</string>
+    <string name="live_menu_sleep">Timer di spegnimento: %1$s</string>
+    <string name="live_sleep_title">Timer di spegnimento</string>
+    <string name="live_sleep_off">Off</string>
+    <string name="live_sleep_left">%1$d min rimasti</string>
+    <string name="live_sleep_minutes">%1$d minuti</string>
+    <string name="live_sleep_warning">Timer di spegnimento: la TV in diretta si ferma tra 1 minuto</string>
+    <string name="live_menu_source">Sorgente</string>
+    <string name="multi_frame_picture">Cornice: intorno all’immagine</string>
+    <string name="multi_frame_tile">Cornice: intorno al riquadro</string>
+    <string name="live_menu_audio_track">Audio: %1$s</string>
+    <string name="live_menu_subtitle_track">Traccia sottotitoli: %1$s</string>
+    <string name="live_menu_audio_title">Audio</string>
+    <string name="live_menu_subtitle_title">Traccia sottotitoli</string>
+    <string name="live_tab_home">Home</string>
+    <string name="osd_time_left">mancano %1$s</string>
+    <string name="osd_ends_at">Finisce alle %1$s</string>
+    <string name="multi_leave_title">Uscire da Multi-Watch?</string>
+    <string name="multi_leave_close">Chiudi Multi-Watch</string>
+    <string name="multi_leave_keep">Tieni per dopo</string>
+    <string name="live_menu_series">Registra la serie</string>
+    <string name="live_menu_series_title">Registra la serie: %1$s</string>
+    <string name="live_menu_timed">Registra a un orario fisso</string>
+    <string name="live_menu_timed_start">Inizia a registrare alle</string>
+    <string name="live_menu_timed_length">Dalle %1$s, registra per</string>
+    <string name="live_reminder_switching">Passa al canale alle %1$s</string>
 </resources>

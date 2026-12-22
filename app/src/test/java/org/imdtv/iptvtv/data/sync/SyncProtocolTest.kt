@@ -28,6 +28,7 @@ class SyncProtocolTest {
         assertNull(parseSyncRequest("POST /imd-tv/sync/v1/snapshot HTTP/1.1\r\n\r\n"))
         assertNull(parseSyncRequest("GET /imd-tv/sync/v1/snapshot\r\n\r\n"))
         assertNull(parseSyncRequest("garbage"))
+        assertEquals(SyncPath.HISTORY, parseSyncRequest("POST /imd-tv/sync/v1/history HTTP/1.1\r\nX-Follower: abc\r\n\r\n")!!.path)
         assertEquals(SyncPath.PAIR, parseSyncRequest("POST /imd-tv/sync/v1/pair HTTP/1.0\r\nX-Code: 1\r\n\r\n")!!.path)
     }
 
@@ -52,5 +53,11 @@ class SyncProtocolTest {
         assertEquals("A box", cleanName(null))
         assertEquals("LoungeTV", cleanName(" Lounge\r\nTV "))
         assertEquals(40, cleanName("x".repeat(100)).length)
+    }
+
+    @Test fun advertisedNameDropsAndroidsNumber() { // #167
+        assertEquals("GamesRoom270", advertisedBox("GamesRoom270 (IMD TV) (5)"))
+        assertEquals("GamesRoom270", advertisedBox("GamesRoom270 (IMD TV)"))
+        assertEquals("Lounge (2)", advertisedBox("Lounge (2) (IMD TV)"))
     }
 }

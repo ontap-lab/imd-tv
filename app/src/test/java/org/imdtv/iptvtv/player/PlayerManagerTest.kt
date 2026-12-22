@@ -213,7 +213,7 @@ class PlayerManagerTest {
         var calls = 0
         manager.resolveLink = { calls++; if (calls == 1) "http://x/1.ts" else throw java.io.IOException("portal down") }
         val got = mutableListOf<androidx.media3.common.PlaybackException>()
-        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch { manager.errors.collect { got += it } }
+        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch { manager.errors.collect { e -> e?.let { got += it } } }
         manager.play("stalker://1/itv?cmd=x", null)
         looper.idle()
         assertEquals(1, calls)
@@ -226,18 +226,78 @@ class PlayerManagerTest {
         looper.idleFor(java.time.Duration.ofSeconds(4))
         assertEquals(4, calls)
         assertEquals("portal down", got.single().message)
+        looper.idleFor(java.time.Duration.ofSeconds(60))
+        assertEquals("a portal that answers with a refusal isn't asked for ever", 4, calls)
+        job.cancel()
+    }
+
+    private fun lost(cause: Throwable?) = androidx.media3.common.PlaybackException("lost", cause, androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
+
+    /** Counts the attempts to open a portal channel, and collects the errors shown; [answer] is what each attempt gets. */
+    private fun retrying(answer: () -> String, test: (attempts: () -> Int, shown: List<androidx.media3.common.PlaybackException?>, wait: (Long) -> Unit) -> Unit) {
+        val looper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        var calls = 0
+        manager.resolveLink = { calls++; if (calls == 1) "http://x/1.ts" else answer() }
+        val shown = mutableListOf<androidx.media3.common.PlaybackException?>()
+        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch { manager.errors.collect { shown += it } }
+        manager.play("stalker://1/itv?cmd=x", null)
+        looper.idle()
+        test({ calls }, shown) { looper.idleFor(java.time.Duration.ofSeconds(it)) }
         job.cancel()
     }
 
     @Test
-    fun audioOnlyMeansSoundWithoutPicture() {
-        fun group(mime: String) = androidx.media3.common.Tracks.Group(
-            androidx.media3.common.TrackGroup(androidx.media3.common.Format.Builder().setSampleMimeType(mime).build()),
-            false, intArrayOf(androidx.media3.common.C.FORMAT_HANDLED), booleanArrayOf(true))
-        fun tracks(vararg m: String) = androidx.media3.common.Tracks(com.google.common.collect.ImmutableList.copyOf(m.map(::group)))
-        assertTrue(audioOnly(tracks("audio/mp4a-latm", "application/x-media3-cues")))
-        assertFalse(audioOnly(tracks("video/avc", "audio/mp4a-latm")))
-        assertFalse(audioOnly(tracks())) // nothing known yet
+    fun noConnectionKeepsTryingUntilTheChannelIsLeft() = retrying({ throw java.io.IOException("portal", java.net.UnknownHostException("x")) }) { attempts, shown, wait ->
+        manager.streamError(lost(java.net.UnknownHostException("x")))
+        wait(60)
+        assertEquals("the error shows once", 1, shown.size)
+        val before = attempts()
+        assertTrue("$before attempts", before > 8)
+        assertEquals("stalker://1/itv?cmd=x", manager.playingUrl.value)
+        manager.stop()
+        wait(60)
+        assertEquals("no reconnecting after leaving the channel", before, attempts())
+    }
+
+    /** Media3 1.5's subtitle renderer keeps a network error for good and never lets the player start again (Blaze, 20 Dec). */
+    @Test
+    fun withSubtitlesOnALostLiveChannelIsTriedAgainInAFreshPlayer() {
+        val looper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        fun afterAnError(): Boolean {
+            val before = manager.player
+            manager.player.volume = 0f // a silent Multi-Watch tile stays silent
+            manager.streamError(lost(java.net.UnknownHostException("x")))
+            looper.idleFor(java.time.Duration.ofSeconds(1))
+            assertEquals(0f, manager.player.volume); assertTrue(manager.player.playWhenReady)
+            assertEquals("http://x/1.m3u8", manager.player.currentMediaItem?.localConfiguration?.uri.toString())
+            return manager.player !== before
+        }
+        manager.setSubtitles(false, null, liveOn = false)
+        manager.play("http://x/1.m3u8", null)
+        assertFalse(afterAnError())
+        manager.stop()
+        manager.setSubtitles(false, null, liveOn = true)
+        manager.play("http://x/1.m3u8", null)
+        assertTrue(afterAnError())
+        assertFalse(TEXT in manager.player.trackSelectionParameters.disabledTrackTypes)
+    }
+
+    @Test
+    fun aMergedChannelMovesOnBeforeWaitingForTheConnection() = retrying({ throw java.net.ConnectException() }) { _, shown, wait ->
+        var asked = 0
+        manager.giveUp = { asked++; true }
+        repeat(4) { manager.streamError(lost(java.net.ConnectException())) } // the retries, then the last word
+        assertEquals(1, asked)
+        assertTrue(shown.isEmpty())
+        wait(0)
+    }
+
+    @Test fun aQuickProvidersFirstTryIsGivenUpSooner() {
+        val c = StallClock(startMs = 12_000, playingMs = 5_000)
+        c.reset(4_000)
+        assertFalse(c.update(0, 2_000)); assertFalse(c.update(0, 4_000)); assertTrue(c.update(0, 6_000))
+        c.reset() // the reload gets the full start limit again
+        assertFalse(c.update(0, 8_000)); assertFalse(c.update(0, 18_000)); assertTrue(c.update(0, 20_000))
     }
 
     @Test
@@ -255,5 +315,24 @@ class PlayerManagerTest {
         assertFalse(c.update(500, 30_000))
         assertFalse(c.update(500, 35_000))
         assertTrue(c.update(500, 42_000))
+    }
+
+    /** 19 Dec: a live channel filling its buffer again after a stall was reloaded every ~12 s, just before it would have played. */
+    @Test
+    fun aBufferThatFillsIsNotAFreeze() {
+        val c = StallClock(startMs = 12_000, playingMs = 5_000)
+        c.update(0, 0); c.update(500, 2_000)
+        for (t in 4..20 step 2) assertFalse(c.update(500, t * 1_000L, loadedMs = t * 250L))
+        assertFalse(c.update(500, 24_000, loadedMs = 5_000))
+        assertTrue(c.update(500, 29_000, loadedMs = 5_000)) // full and still not playing
+    }
+
+    /** 20 Dec (Dispatcharr on a Shield): one picture, then none for 12 s with the sound playing, before the reload. */
+    @Test
+    fun aPictureAlreadyShownGetsTheFreezeLimit() {
+        val c = StallClock(startMs = 12_000, playingMs = 5_000)
+        assertFalse(c.update(1, 0, started = true))
+        assertFalse(c.update(1, 4_000, started = true))
+        assertTrue(c.update(1, 5_000, started = true))
     }
 }

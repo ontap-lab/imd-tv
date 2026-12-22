@@ -43,4 +43,19 @@ class DisplayNameTest {
         assertEquals("ZDF Österreich", displayName("ZDF Österreich", null, on)) // accents stay
         assertEquals("CHANNEL 4 LONDON ◉", displayName("CHANNEL 4 LONDON ◉", null, channelStrip("", false)))
     }
+
+    @Test fun capitalisesAllCapsNamesOnly() { // #216
+        assertEquals("Sky Movies Action", capitalise("SKY MOVIES ACTION"))
+        assertEquals("BBC One HD", capitalise("BBC ONE HD"))
+        assertEquals("ITV 4K", capitalise("ITV 4K"))
+        assertEquals("History of Film".replace("of", "Of"), capitalise("HISTORY OF FILM"))
+        assertEquals("Sky Sports F1", capitalise("SKY SPORTS F1"))
+        assertEquals("Sky Movies Action", capitalise("Sky Movies Action")) // already mixed: left alone
+        // A size or codec's small letters don't make it a mixed name.
+        assertEquals("Sky News (720p)", capitalise("SKY NEWS (720p)"))
+        assertEquals("Sky One 1080p 50fps x265", capitalise("SKY ONE 1080p 50fps x265"))
+        assertEquals("KQED San Francisco (720p)", capitalise("KQED San Francisco (720p)"))
+        assertEquals("UK: Sky News", displayName("UK: SKY NEWS", null, channelStrip("", false, caps = true)))
+        assertEquals("SKY NEWS", displayName("SKY NEWS", null, channelStrip("", false)))
+    }
 }

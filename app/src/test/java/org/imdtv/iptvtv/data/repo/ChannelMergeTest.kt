@@ -57,6 +57,15 @@ class ChannelMergeTest {
         assertEquals(null, byRemote.getValue("4").mergedInto) // other category: left alone
         // Resolution picks the 4K source; no network involved.
         assertEquals("3", ChannelMerge.pick(db, OkHttpClient(), head, MergeBy.RESOLUTION, null, null).remoteId)
+        // #189: a source that failed to play is passed over while others are left.
+        assertTrue(ChannelMerge.markFailed(head.id, head.id))
+        assertEquals("2", ChannelMerge.pick(db, OkHttpClient(), head, MergeBy.RESOLUTION, null, null).remoteId)
+        ChannelMerge.failed.clear()
+        // The "4K" one turned out to play at 720 lines: the HEVC one wins from then on. A lower picture seen later changes nothing.
+        ChannelMerge.learn(head.streamUrl, 720); ChannelMerge.learn(head.streamUrl, 480)
+        assertEquals(720, ChannelMerge.measured[head.streamUrl]?.height)
+        assertEquals("2", ChannelMerge.pick(db, OkHttpClient(), head, MergeBy.RESOLUTION, null, null).remoteId)
+        ChannelMerge.measured.clear()
 
         // Across categories: the 4K copy in the other category joins too.
         ChannelMerge.applyAuto(db, p, on.copy(across = true))

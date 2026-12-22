@@ -123,7 +123,7 @@ fun PlusGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen
                     } else false
                 }) { nav() }
         }
-        if (!navFocused) AppLogo(Modifier.align(Alignment.TopCenter).padding(top = 6.dp).size(48.dp))
+        if (!navFocused) AppLogo(Modifier.align(Alignment.TopCenter).padding(top = 20.dp).height(20.dp))
         val st = vm.settings.collectAsState().value
         val status = listOfNotNull(vm.playlistName.collectAsState().value.takeIf { st.playlistInGuide }, clockTime(now).takeIf { st.showDateTime }, dayDate(now).takeIf { st.showDate }, pingMs?.let { pingLabel(it) }).joinToString("   ")
         if (!navFocused && status.isNotEmpty()) Text(status, fontSize = 12.sp,

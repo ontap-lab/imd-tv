@@ -8,6 +8,7 @@
     <string name="live_err_drm">Σφάλμα DRM (%1$s): η άδεια ή τα κλειδιά απορρίφθηκαν ή η συσκευή δεν υποστηρίζει αυτό το DRM</string>
     <string name="live_err_no_stream_link">Η πύλη δεν έδωσε σύνδεσμο ροής</string>
     <string name="live_err_unsupported_format">Μη υποστηριζόμενη μορφή ροής</string>
+    <string name="live_err_no_video">Ο διακομιστής δεν έστειλε βίντεο</string>
     <string name="live_exit_hint">Πατήστε %1$s για έξοδο από την εφαρμογή</string>
     <string name="live_from_the_guide">Από τον οδηγό</string>
     <string name="live_hero_aired_at">%1$s · Προβλήθηκε στις %2$s</string>
@@ -179,4 +180,29 @@
     <string name="tt_fastext_watch">OK Προβολή</string>
     <string name="tt_fastext_options">Κρατήστε OK Επιλογές</string>
     <string name="tt_fastext_menu">Πίσω Μενού</string>
+    <string name="live_menu_sleep">Χρονοδιακόπτης ύπνου: %1$s</string>
+    <string name="live_sleep_title">Χρονοδιακόπτης ύπνου</string>
+    <string name="live_sleep_off">Ανενεργός</string>
+    <string name="live_sleep_left">απομένουν %1$d λεπ.</string>
+    <string name="live_sleep_minutes">%1$d λεπτά</string>
+    <string name="live_sleep_warning">Χρονοδιακόπτης ύπνου: η ζωντανή TV σταματά σε 1 λεπτό</string>
+    <string name="live_menu_source">Πηγή</string>
+    <string name="multi_frame_picture">Πλαίσιο: γύρω από την εικόνα</string>
+    <string name="multi_frame_tile">Πλαίσιο: γύρω από το πλακίδιο</string>
+    <string name="live_menu_audio_track">Ήχος: %1$s</string>
+    <string name="live_menu_subtitle_track">Κομμάτι υποτίτλων: %1$s</string>
+    <string name="live_menu_audio_title">Ήχος</string>
+    <string name="live_menu_subtitle_title">Κομμάτι υποτίτλων</string>
+    <string name="live_tab_home">Αρχική</string>
+    <string name="osd_time_left">απομένουν %1$s</string>
+    <string name="osd_ends_at">Λήγει στις %1$s</string>
+    <string name="multi_leave_title">Έξοδος από το Multi-Watch;</string>
+    <string name="multi_leave_close">Κλείσιμο Multi-Watch</string>
+    <string name="multi_leave_keep">Κράτησέ το για αργότερα</string>
+    <string name="live_menu_series">Εγγραφή σειράς</string>
+    <string name="live_menu_series_title">Εγγραφή σειράς: %1$s</string>
+    <string name="live_menu_timed">Εγγραφή σε συγκεκριμένη ώρα</string>
+    <string name="live_menu_timed_start">Έναρξη εγγραφής στις</string>
+    <string name="live_menu_timed_length">Από τις %1$s, διάρκεια εγγραφής</string>
+    <string name="live_reminder_switching">Αλλαγή σε αυτό στις %1$s</string>
 </resources>

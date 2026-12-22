@@ -45,6 +45,8 @@ class EpgImporter(
     private val now: () -> Long = System::currentTimeMillis,
     /** Test seam: receives each programme batch. Defaults to inserting it. */
     programmeSink: ((List<ProgrammeEntity>) -> Unit)? = null,
+    /** Given a source's playlist, which of the guide's channels (id → name) may be shown ([EpgMatcher.wanted]); null = all. */
+    private val wanted: (suspend (Long) -> (List<Pair<String, String>>) -> Set<String>)? = null,
 ) {
     private val sink: (List<ProgrammeEntity>) -> Unit = programmeSink ?: { db.programmeDao().insertAllBlocking(it) }
 
@@ -77,7 +79,7 @@ class EpgImporter(
                 // The generation from the database: a caller's copy of the source may be older than the last import.
                 val shown = db.epgDao().source(source.id)?.gen ?: return@withContext 0
                 val archive = if (!catchUp) emptyMap() else db.epgDao().archiveDays(source.id).associate { it.id to t - minOf(it.days, MAX_ARCHIVE_DAYS) * DAY }
-                importFile(source, shown, file, from, to, t, batchSize, archive)
+                importFile(source, shown, file, from, to, t, batchSize, archive, wanted?.invoke(source.providerId))
             } finally {
                 file.delete()
             }
@@ -88,7 +90,8 @@ class EpgImporter(
      * source to it in one tiny transaction and drops the old one in small deletes: user writes (favourites, hides…)
      * never wait behind a whole import, and the guide never shows a half-imported source.
      */
-    private fun importFile(source: EpgSourceEntity, shown: Int, file: File, from: Long, to: Long, t: Long, batchSize: Int, archiveFrom: Map<String, Long>): Int =
+    private fun importFile(source: EpgSourceEntity, shown: Int, file: File, from: Long, to: Long, t: Long, batchSize: Int, archiveFrom: Map<String, Long>,
+                           wanted: ((List<Pair<String, String>>) -> Set<String>)? = null): Int =
         maybeGunzip(file.inputStream()).use { body ->
             val started = System.currentTimeMillis()
             val gen = shown + 1
@@ -97,6 +100,9 @@ class EpgImporter(
             var latest = 0L
             val batch = ArrayList<ProgrammeEntity>(batchSize)
             val channels = ArrayList<EpgChannelEntity>() // a few thousand at most: written with the switch
+            var keep: Set<String>? = null
+            val genres = HashMap<String, IntArray>() // per channel, its programmes by Genre
+            val known = HashMap<List<String>, org.imdtv.iptvtv.data.repo.Genre?>() // a guide repeats a few hundred sets of categories
             val skipped = parser.parse(
                 body,
                 onChannel = { c ->
@@ -107,7 +113,12 @@ class EpgImporter(
                 },
                 onProgramme = { p ->
                     if (p.stop > latest) latest = p.stop
-                    if (p.stop >= minOf(from, archiveFrom[p.channelId] ?: from) && p.start <= to) {
+                    // At the first programme every channel has been read (XMLTV lists them first): only those a shown channel may use.
+                    if (keep == null && wanted != null && channels.isNotEmpty()) keep = wanted(channels.map { it.xmltvId to it.displayName })
+                        .also { Log.i(TAG, "${logUrl(source.url)}: ${it.size} of ${channels.distinctBy { c -> c.xmltvId }.size} channels may be shown") }
+                    if (keep?.contains(p.channelId) != false && p.stop >= minOf(from, archiveFrom[p.channelId] ?: from) && p.start <= to) {
+                        if (p.categories.isNotEmpty()) known.getOrPut(p.categories) { org.imdtv.iptvtv.data.repo.programmeGenre(p.categories) }
+                            ?.let { genres.getOrPut(p.channelId) { IntArray(org.imdtv.iptvtv.data.repo.Genre.entries.size) }[it.ordinal]++ }
                         batch += ProgrammeEntity(
                             sourceId = source.id, epgChannelKey = ProgrammeEntity.key(source.id, p.channelId),
                             start = p.start, stop = p.stop, title = p.title, desc = p.desc,
@@ -120,7 +131,7 @@ class EpgImporter(
             if (batch.isNotEmpty()) { sink(ArrayList(batch)); stored += batch.size }
             db.runInTransaction {
                 db.epgDao().deleteChannelsBlocking(source.id)
-                channels.chunked(batchSize).forEach { db.epgDao().insertChannelsBlocking(it) }
+                channels.map { c -> genres[c.xmltvId]?.let { c.copy(genre = org.imdtv.iptvtv.data.repo.mainGenre(it)?.name) } ?: c }.chunked(batchSize).forEach { db.epgDao().insertChannelsBlocking(it) }
                 db.epgDao().setGenBlocking(source.id, gen, t)
             }
             dropOtherGens(source.id, gen)

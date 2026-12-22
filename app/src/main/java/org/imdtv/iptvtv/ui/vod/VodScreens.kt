@@ -171,7 +171,7 @@ fun VodHomeScreen(vm: VodViewModel, nav: @Composable () -> Unit, onOpen: (VodIte
 
     Box(Modifier.fillMaxSize().themeBackground(LocalTheme.current.colors.vodBg)) {
         Backdrop(focused?.let { details[it.detailKey]?.backdrop ?: it.poster })
-        Box(Modifier.padding(start = 50.dp, top = 22.dp)) { nav() }
+        Box(Modifier.padding(start = 24.dp, top = 22.dp)) { nav() } // where Live TV's top menu starts
         // On the search bar's line: the nav's clock and ping take the top right.
         Row(Modifier.align(Alignment.TopEnd).padding(top = 66.dp, end = 50.dp), verticalAlignment = Alignment.CenterVertically) {
             if (vm.updating.collectAsState().value) {
@@ -191,7 +191,7 @@ fun VodHomeScreen(vm: VodViewModel, nav: @Composable () -> Unit, onOpen: (VodIte
             Modifier.padding(start = 50.dp, top = 62.dp).width(410.dp),
             // Right opens the category rail (#44): nothing to the bar's right takes focus, so Right went nowhere.
             onSide = { if (it > 0) railOpen = true else focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Left) })
-        focused?.let { Hero(it, details[it.detailKey], Modifier.padding(start = 50.dp, top = 100.dp).width(410.dp), titleLines = 1) }
+        focused?.let { Hero(it, details[it.detailKey], Modifier.padding(start = 50.dp, top = 100.dp).width(410.dp)) }
 
         val openRail = { railOpen = true }
         val railLeft = rememberRailLeft(openRail)
@@ -209,7 +209,10 @@ fun VodHomeScreen(vm: VodViewModel, nav: @Composable () -> Unit, onOpen: (VodIte
                         Poster(item, Modifier.then(if (i == home) Modifier.focusRequester(firstItem) else Modifier).onPreviewKeyEvent { i % 7 == 0 && railLeft(it) }, onFocused = { vm.focused.value = item }, onClick = { onOpen(item) })
                     }
                 } }
-            } else if (gridCat != null || allOneList) {
+            } else if (gridCat != null || allOneList) Column {
+                // The category's name, styled like a row title, stays above the grid while it scrolls.
+                Text(gridCat?.name ?: stringResource(if (kind == Kind.MOVIE) R.string.vod_all_movies else R.string.vod_all_series), fontSize = 14.sp, lineHeight = 18.sp,
+                    maxLines = 1, fontWeight = FontWeight.SemiBold, color = Color.White, modifier = Modifier.height(ROW_TITLE))
                 androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rowToTop) { LazyVerticalGrid(GridCells.Fixed(7), verticalArrangement = Arrangement.spacedBy(14.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 8.dp, top = 6.dp, end = 42.dp, bottom = 20.dp),
                     state = gridState, modifier = Modifier.fillMaxSize().offset(x = (-8).dp)) {
@@ -239,31 +242,39 @@ fun VodHomeScreen(vm: VodViewModel, nav: @Composable () -> Unit, onOpen: (VodIte
                     itemsIndexed(cats, key = { _, c -> c.category.id }) { i, rc ->
                         val cont = rc.category.id == VodViewModel.CONTINUE_ID
                         val items by if (cont) vm.continueWatching.collectAsState()
-                            else produceState<List<VodItem>?>(null, rc.category.id) { value = vm.inCategory(rc.category.id) }
+                            else produceState<List<VodItem>?>(null, rc) { value = vm.inCategory(rc.category.id, ROW_SHOWN + 1) }
                         val rows by vm.progress.collectAsState()
                         PosterRow(rc.category.name.ifEmpty { stringResource(R.string.vod_uncategorised) }, items, firstItem.takeIf { back == null && i == 0 && favs.isEmpty() }, vm, onOpen, openRail, claim,
                             progress = { if (cont) progressFraction(it, rows) else null }, poster = poster, gap = gap, sideways = sideways,
-                            back = back?.takeIf { it.row == rc.category.id }?.index?.let { it to firstItem }, onOpened = { opened(rc.category.id, it, rows = true) })
+                            back = back?.takeIf { it.row == rc.category.id }?.index?.let { it to firstItem }, onOpened = { opened(rc.category.id, it, rows = true) },
+                            onMore = { vm.gridCategory.value = rc.category })
                     }
                     // All covers every playlist in use: the other playlists' categories follow, "Plex (Home) › Films".
                     others.forEach { o ->
                         items(o.categories, key = { "o${it.first.id}" }) { (cat, _) ->
-                            val items by produceState<List<VodItem>?>(null, cat.id) { value = vm.inCategory(cat.id) }
+                            val items by produceState<List<VodItem>?>(null, cat.id) { value = vm.inCategory(cat.id, ROW_SHOWN + 1) }
                             PosterRow("${o.provider.railTitle()} › ${cat.name.ifEmpty { stringResource(R.string.vod_uncategorised) }}", items, firstItem.takeIf { back == null && favs.isEmpty() && cats.isEmpty() && o === others.first() && cat == o.categories.first().first },
                                 vm, onOpen, openRail, claim, poster = poster, gap = gap, sideways = sideways,
-                                back = back?.takeIf { it.row == "o${cat.id}" }?.index?.let { it to firstItem }, onOpened = { opened("o${cat.id}", it, rows = true) })
+                                back = back?.takeIf { it.row == "o${cat.id}" }?.index?.let { it to firstItem }, onOpened = { opened("o${cat.id}", it, rows = true) },
+                                onMore = { if (vm.openOther(cat)) onUsePlaylist(cat) })
                         }
                     }
                 } } }
             }
         }
-        var lockMenu by remember { mutableStateOf<CategoryEntity?>(null) }
-        lockMenu?.let { cat -> org.imdtv.iptvtv.ui.ContextMenu(cat.name, listOf(
-            stringResource(if (cat.parentalLock) R.string.live_menu_parental_off else R.string.live_menu_parental_on) to { vm.setParentalLock(cat, !cat.parentalLock); lockMenu = null })) { lockMenu = null } }
+        var catMenu by remember { mutableStateOf<CategoryEntity?>(null) }
+        var renaming by remember { mutableStateOf<CategoryEntity?>(null) }
+        val parentalOn by vm.parentalOn.collectAsState()
+        catMenu?.let { cat -> org.imdtv.iptvtv.ui.ContextMenu(cat.name, listOfNotNull(
+            stringResource(R.string.live_menu_rename) to { renaming = cat; catMenu = null },
+            if (!parentalOn) null else
+                stringResource(if (cat.parentalLock) R.string.live_menu_parental_off else R.string.live_menu_parental_on) to { vm.setParentalLock(cat, !cat.parentalLock); catMenu = null })) { catMenu = null } }
+        renaming?.let { cat -> org.imdtv.iptvtv.ui.TextPrompt(stringResource(R.string.set_a_rename_title, cat.name), cat.name, stringResource(R.string.live_menu_rename_hint),
+            onSave = { vm.renameCategory(cat, it); renaming = null }) { renaming = null } }
         val expanded by vm.expandedPlaylists.collectAsState()
         val activeTitle = vm.activeProvider.collectAsState().value?.railTitle()
         val rail = @Composable { inColumn: Boolean ->
-            VodRail(cats, gridCat?.id, railFocus, onLongPress = { c -> if (vm.parentalOn.value) lockMenu = c },
+            VodRail(cats, gridCat?.id, railFocus, onLongPress = { c -> catMenu = c },
                 onPick = { vm.gridCategory.value = it; railOpen = false },
                 // Celestial Q: Left/Back fold the list back into the menu, as in its guide.
                 onClose = { if (inColumn) toMenu = true; railOpen = false; refocus++ },
@@ -301,7 +312,7 @@ private fun rowHeight(poster: androidx.compose.ui.unit.Dp, gap: androidx.compose
 private fun PosterRow(title: String, items: List<VodItem>?, focus: FocusRequester?, vm: VodViewModel, onOpen: (VodItem) -> Unit, openRail: () -> Unit, claim: @Composable () -> Unit,
                       progress: (VodItem) -> Float? = { null }, poster: androidx.compose.ui.unit.Dp = 165.dp, gap: androidx.compose.ui.unit.Dp = 18.dp,
                       sideways: androidx.compose.foundation.gestures.BringIntoViewSpec,
-                      back: Pair<Int, FocusRequester>? = null, onOpened: (Int) -> Unit = {}) {
+                      back: Pair<Int, FocusRequester>? = null, onOpened: (Int) -> Unit = {}, onMore: (() -> Unit)? = null) {
     val railLeft = rememberRailLeft(openRail)
     // [back]: the poster opened before (#55) takes the screen's first focus, with the row scrolled to it.
     val target = (back?.first ?: 0).let { if (items != null) it.coerceAtMost(items.lastIndex.coerceAtLeast(0)) else it }
@@ -320,21 +331,43 @@ private fun PosterRow(title: String, items: List<VodItem>?, focus: FocusRequeste
             // While loading (null) the row shows focusable placeholders: an empty row has nothing to focus, so a fast
             // Down made the focus search lay out every remaining row in one key event (ANR). Keyed by position so the
             // placeholder that has focus becomes the real poster in the same slot and keeps it.
-            itemsIndexed(items ?: List(PLACEHOLDERS) { null }, key = { i, _ -> i }) { i, item ->
+            itemsIndexed((if (onMore != null) items?.take(ROW_SHOWN) else items) ?: List(PLACEHOLDERS) { null }, key = { i, _ -> i }) { i, item ->
                 if (i == target && req != null) claim()
                 Poster(item, Modifier.then(if (i == target && req != null) Modifier.focusRequester(req) else Modifier)
                     .onPreviewKeyEvent { i == 0 && railLeft(it) },
                     progress = item?.let(progress), height = poster, onFocused = { item?.let { vm.focused.value = it } }, onClick = { item?.let { onOpened(i); onOpen(it) } })
             }
+            // User, 21 Dec: a row stops at six posters and a See More card opens the whole category (less to lay out per row).
+            if (onMore != null && items != null && items.size > ROW_SHOWN) item(key = "more") { SeeMore(poster, onMore) }
         }
         }
     }
 }
 
+/** Posters a row shows before its See More card. */
+private const val ROW_SHOWN = 6
+
+/** The see-through card after a row's sixth poster: an arrow and See More, the size of a poster. */
+@Composable
+private fun SeeMore(height: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
+    val width = height * 2 / 3
+    FocusBox(onClick = onClick) { f -> Column(Modifier.width(width + 6.dp)) {
+        Box(Modifier.graphicsLayer { val s = if (f) 1.06f else 1f; scaleX = s; scaleY = s }
+            .border(2.dp, if (f) Color.White else Color.White.copy(alpha = .3f), RoundedCornerShape(8.dp)).padding(3.dp)
+            .size(width, height).clip(RoundedCornerShape(6.dp)).background(Color.White.copy(alpha = if (f) .16f else .06f)),
+            contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("→", fontSize = 30.sp, color = Color.White)
+                Text(stringResource(R.string.vod_see_more), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+            }
+        }
+    } }
+}
+
 /** [item] null = a placeholder card while its row loads. */
 @Composable
 /** [progress] 0–1 draws a watched-so-far bar along the bottom. */
-fun Poster(item: VodItem?, modifier: Modifier = Modifier, caption: Boolean = false, progress: Float? = null,
+fun Poster(item: VodItem?, modifier: Modifier = Modifier, caption: Boolean = false, progress: Float? = null, source: String? = null,
            height: androidx.compose.ui.unit.Dp = 165.dp, onFocused: () -> Unit, onClick: () -> Unit) {
     val width = height * 2 / 3
     FocusBox(onClick = onClick, onFocused = onFocused, modifier = modifier) { f -> Column(Modifier.width(width + 6.dp)) {
@@ -349,6 +382,15 @@ fun Poster(item: VodItem?, modifier: Modifier = Modifier, caption: Boolean = fal
             if (item != null) {
                 Text(item.name, fontSize = 11.sp * org.imdtv.iptvtv.ui.LocalVodTitleScale.current, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 3, modifier = Modifier.padding(7.dp))
                 if (item.poster != null) AsyncImage(item.poster, item.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                // User, 21 Dec: the TMDB score as a small tag in the top-right corner (Plex posters can carry a 4K badge top left).
+                org.imdtv.iptvtv.ui.LocalTmdbKey.current?.let { key ->
+                    val ratings = (androidx.compose.ui.platform.LocalContext.current.applicationContext as org.imdtv.iptvtv.IptvApp).container.tmdb
+                    val score by produceState<Double?>(null, item.detailKey, key) { value = ratings.score(key, item.kind == Kind.SERIES, item.name, item.year) }
+                    score?.let { Text(androidx.compose.ui.text.buildAnnotatedString {
+                            pushStyle(androidx.compose.ui.text.SpanStyle(color = Color(0xFFFFC107))); append("★ "); pop(); append("TMDB ${"%.1f".format(it)}")
+                        }, fontSize = 9.sp, lineHeight = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1,
+                        modifier = Modifier.align(Alignment.TopEnd).background(Color(0xCC000000), RoundedCornerShape(bottomStart = 6.dp)).padding(horizontal = 5.dp, vertical = 1.dp)) }
+                }
                 if (progress != null) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(Color(0x66FFFFFF))) {
                     Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(LocalTheme.current.colors.accent))
                 }
@@ -356,6 +398,8 @@ fun Poster(item: VodItem?, modifier: Modifier = Modifier, caption: Boolean = fal
         }
         if (caption && item != null) Text(item.name, fontSize = 12.sp * org.imdtv.iptvtv.ui.LocalVodTitleScale.current, lineHeight = 15.sp * org.imdtv.iptvtv.ui.LocalVodTitleScale.current, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(start = 3.dp, top = 6.dp))
+        if (caption && source != null) Text(source, fontSize = 11.sp * org.imdtv.iptvtv.ui.LocalVodTitleScale.current, color = LocalTheme.current.colors.muted, maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(start = 3.dp, top = 2.dp)) // #222: its playlist
     } }
 }
 
@@ -371,26 +415,32 @@ fun Backdrop(url: String?) {
 }
 
 @Composable
-private fun Meta(item: VodItem, d: VodDetail?, extra: String? = null, resolution: String? = null) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 11.dp)) {
+private fun Meta(item: VodItem, d: VodDetail?, extra: String? = null, resolution: String? = null, tmdb: Double? = null, modifier: Modifier = Modifier) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = modifier.padding(top = 11.dp)) {
         item.year?.let { Text(it.toString(), fontSize = 12.sp, color = Color(0xFFDDDDDD)) }
         extra?.let { Text(it, fontSize = 12.sp, color = Color(0xFFDDDDDD)) }
         resolution?.let { Text(it, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
             modifier = Modifier.border(1.dp, Color(0xB3FFFFFF), RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp)) }
         d?.durationSecs?.takeIf { it > 0 }?.let { Text(duration(it * 1000L), fontSize = 12.sp, color = Color(0xFFDDDDDD)) }
         item.rating?.takeIf { it > 0 }?.let { Text("★ ${"%.1f".format(it)}", fontSize = 12.sp, color = LocalTheme.current.colors.accent) }
-        d?.genre?.let { Text(it.replace(", ", " · "), fontSize = 12.sp, color = Color(0xFFDDDDDD), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        tmdb?.let { Text("TMDB ${"%.1f".format(it)}", fontSize = 12.sp, color = LocalTheme.current.colors.accent) }
+        d?.genre?.let { org.imdtv.iptvtv.ui.ScrollingLine(it.replace(", ", " · "), fontSize = 12.sp, color = Color(0xFFDDDDDD), modifier = Modifier.weight(1f, fill = false)) }
     }
 }
 
+private val HERO_WIDE = 560.dp
+
 @Composable
-private fun Hero(item: VodItem, d: VodDetail?, modifier: Modifier, extra: String? = null, titleLines: Int = 2, resolution: String? = null) {
+private fun Hero(item: VodItem, d: VodDetail?, modifier: Modifier, extra: String? = null, resolution: String? = null, tmdb: Double? = null) {
+    // User, 21 Dec: the title and the genres run wider than the plot, on one line, and scroll when longer still.
+    val wide = Modifier.wrapContentWidth(Alignment.Start, unbounded = true).width(HERO_WIDE)
     Column(modifier) {
-        Text(item.name, fontSize = 40.sp * org.imdtv.iptvtv.ui.LocalVodTitleScale.current, lineHeight = 42.sp * org.imdtv.iptvtv.ui.LocalVodTitleScale.current, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = titleLines, overflow = TextOverflow.Ellipsis)
-        Meta(item, d, extra, resolution)
+        org.imdtv.iptvtv.ui.ScrollingLine(item.name, fontSize = 40.sp * org.imdtv.iptvtv.ui.LocalVodTitleScale.current, lineHeight = 42.sp * org.imdtv.iptvtv.ui.LocalVodTitleScale.current,
+            fontWeight = FontWeight.ExtraBold, color = Color.White, modifier = wide)
+        Meta(item, d, extra, resolution, tmdb, wide)
         d?.plot?.let {
-            Text(it, fontSize = 12.5.sp, lineHeight = 18.sp, color = Color(0xFFD6D6D6), maxLines = 3, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 10.dp))
+            // User, 21 Dec: a long plot scrolls, as Live TV's description does.
+            org.imdtv.iptvtv.ui.ScrollingText(it, maxLines = 3, fontSize = 12.5.sp, lineHeight = 18.sp, color = Color(0xFFD6D6D6), modifier = Modifier.padding(top = 10.dp))
         }
     }
 }
@@ -404,7 +454,7 @@ private fun VodRail(cats: List<RailCategory>, selectedId: Long?, focus: FocusReq
                     others: List<org.imdtv.iptvtv.data.repo.OtherPlaylist>, expanded: Set<Long>, onToggle: (Long) -> Unit, onPickOther: (CategoryEntity) -> Unit,
                     activeTitle: String?, /** Celestial Q: in its left column, under the column's own heading. */ inColumn: Boolean = false) {
     var open by remember { mutableStateOf(true) }
-    val (lead, own) = (listOf<RailCategory?>(null) + cats).partition { it == null || it.category.id == VodViewModel.CONTINUE_ID }
+    val (lead, own) = (listOf<RailCategory?>(null) + cats).partition { it == null || it.category.id < 0 } // Continue watching, Recently added, Trending, genres
     fun key(rc: RailCategory?) = "v${rc?.category?.id ?: -1L}"
     val shownOwn = if (open || activeTitle == null) own else emptyList()
     // Hold Up/Down jumps by section: the top rows, this playlist, then each other playlist, as on the Live rail.
@@ -424,12 +474,12 @@ private fun VodRail(cats: List<RailCategory>, selectedId: Long?, focus: FocusReq
             .onPreviewKeyEvent { e -> if (railKeys.onKey(e)) true else if (e.type == KeyEventType.KeyDown && e.key == Key.Back || e.railSide(Key.DirectionLeft, sides)) { onClose(); true } else false },
     ) {
         if (!inColumn) Text(stringResource(R.string.vod_categories_header), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = LocalTheme.current.colors.muted, letterSpacing = 2.sp, modifier = Modifier.padding(bottom = 12.dp))
-        if (others.isNotEmpty() && org.imdtv.iptvtv.ui.LocalRailHoldJump.current) Text(stringResource(if (org.imdtv.iptvtv.ui.LocalRailHoldSides.current) R.string.live_rail_jump_hint_sides else R.string.live_rail_jump_hint), fontSize = 11.sp, color = LocalTheme.current.colors.muted, modifier = Modifier.padding(bottom = 8.dp))
+        if (others.isNotEmpty() && org.imdtv.iptvtv.ui.LocalRailHoldJump.current && org.imdtv.iptvtv.ui.LocalShowNavHints.current) Text(stringResource(if (org.imdtv.iptvtv.ui.LocalRailHoldSides.current) R.string.live_rail_jump_hint_sides else R.string.live_rail_jump_hint), fontSize = 11.sp, color = LocalTheme.current.colors.muted, modifier = Modifier.padding(bottom = 8.dp))
         @Composable
         fun CatRow(rc: RailCategory?, nested: Boolean) {
             // Right picks, as on the Live rail; unhandled it moved focus behind the rail and left the rail open.
             FocusBox(onClick = { onPick(rc?.category) }, modifier = (if (key(rc) == selectedKey) Modifier.focusRequester(focus) else Modifier).then(railKeys.track(key(rc)))
-                .then(rc?.category?.takeIf { it.id != VodViewModel.CONTINUE_ID }?.let { c -> Modifier.onLongOk { onLongPress(c) } } ?: Modifier)
+                .then(rc?.category?.takeIf { it.id >= 0 }?.let { c -> Modifier.onLongOk { onLongPress(c) } } ?: Modifier)
                 .onPreviewKeyEvent { e -> if (e.railSide(Key.DirectionRight, sides)) { onPick(rc?.category); true } else false }) { f ->
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).background(if (f) Color.White else Color.Transparent)
                     .padding(start = if (nested) 25.dp else 11.dp, end = 11.dp, top = 8.dp, bottom = 8.dp)) {
@@ -437,7 +487,7 @@ private fun VodRail(cats: List<RailCategory>, selectedId: Long?, focus: FocusReq
                     Text(rc?.category?.name?.ifEmpty { stringResource(R.string.vod_uncategorised) } ?: stringResource(R.string.vod_all), fontSize = 14.sp, color = fg, maxLines = 1,
                         overflow = if (f) TextOverflow.Clip else TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).then(if (f) Modifier.marquee(3) else Modifier)) // bounded, as the Live rail (#36)
-                    rc?.let { Text(it.count.toString(), fontSize = 11.sp, color = if (f) fg else LocalTheme.current.colors.muted) }
+                    rc?.takeIf { org.imdtv.iptvtv.ui.LocalShowCategoryCounts.current }?.let { Text(it.count.toString(), fontSize = 11.sp, color = if (f) fg else LocalTheme.current.colors.muted) }
                 }
             }
         }
@@ -484,7 +534,8 @@ fun VodDetailScreen(vm: VodViewModel, item: VodItem, onPlay: (url: String, title
     val context = androidx.compose.ui.platform.LocalContext.current
     fun episodeTitle(ep: Episode) = context.getString(R.string.vod_episode_title, item.name, ep.season, ep.number)
     val play = remember { FocusRequester() }
-    LaunchedEffect(item.id) { vm.loadDetail(item); withFrameNanos { }; runCatching { play.requestFocus() } }
+    LaunchedEffect(item.id) { vm.loadDetail(item); vm.loadTmdb(item); withFrameNanos { }; runCatching { play.requestFocus() } }
+    val tmdb = vm.tmdb.collectAsState().value[item.detailKey]
     // #41 Stremio: Choose source lists every link the add-ons give (Play keeps taking the first); (title, episode, start, links).
     var sources by remember { mutableStateOf<SourcePick?>(null) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -502,7 +553,7 @@ fun VodDetailScreen(vm: VodViewModel, item: VodItem, onPlay: (url: String, title
         Backdrop(d?.backdrop ?: item.poster)
         if (item.kind == Kind.MOVIE) {
             Column(Modifier.padding(start = 50.dp, top = 55.dp).width(430.dp)) {
-                Hero(item, d, Modifier, resolution = resolution)
+                Hero(item, d, Modifier, resolution = resolution, tmdb = tmdb)
                 listOfNotNull(d?.director?.let { stringResource(R.string.vod_director, it) }, d?.cast?.let { stringResource(R.string.vod_cast, it) }).takeIf { it.isNotEmpty() }?.let {
                     Text(it.joinToString("  ·  "), fontSize = 10.5.sp, color = LocalTheme.current.colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 9.dp))
                 }
@@ -536,7 +587,7 @@ fun VodDetailScreen(vm: VodViewModel, item: VodItem, onPlay: (url: String, title
             val sel = season ?: next?.episode?.season ?: seasons.firstOrNull()
             var menuFor by remember(item.id) { mutableStateOf<Episode?>(null) }
             Column(Modifier.padding(start = 50.dp, top = 55.dp).width(430.dp)) {
-                Hero(item, d, Modifier, extra = seasons.size.takeIf { it > 0 }?.let { androidx.compose.ui.res.pluralStringResource(R.plurals.vod_seasons, it, it) }, resolution = resolution)
+                Hero(item, d, Modifier, extra = seasons.size.takeIf { it > 0 }?.let { androidx.compose.ui.res.pluralStringResource(R.plurals.vod_seasons, it, it) }, resolution = resolution, tmdb = tmdb)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 16.dp).wrapContentWidth(Alignment.Start, unbounded = true)) { // four buttons may run past the column
                     val ne = next?.episode
                     val ntitle = ne?.let { episodeTitle(it) }

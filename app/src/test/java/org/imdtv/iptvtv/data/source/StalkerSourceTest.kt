@@ -35,6 +35,8 @@ class StalkerSourceTest {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 requests += request
                 val u = request.requestUrl!!
+                if (u.encodedPath.startsWith("/fwd")) return MockResponse().setResponseCode(302).setHeader("Location", "/stalker_portal/c/")
+                if (u.encodedPath == "/stalker_portal/c/") return js("<html><title>stalker_portal</title></html>")
                 when (u.encodedPath) {
                     "/portal.php" -> return MockResponse().setResponseCode(404)
                     "/server/load.php" -> return js("<html>not here</html>")
@@ -193,6 +195,31 @@ class StalkerSourceTest {
         try { source().liveCategories(); fail() } catch (e: StalkerException) { assertEquals("Portal: Your STB is blocked", e.message) }
     }
 
+    @Test fun refusedWithoutASerialSaysWhatElseItMayNeed() = runTest {
+        profile = """{"js":{"id":null,"block_msg":"Please contact your provider<br>to register this device.(SN1001)"}}"""
+        try { source().liveCategories(); fail() } catch (e: StalkerException) {
+            assertEquals("Portal: Please contact your provider to register this device.(SN1001)", e.message)
+            assertEquals(if (login.serial == null) org.imdtv.iptvtv.R.string.set_b_st_portal_says_ids else org.imdtv.iptvtv.R.string.set_b_st_portal_says, e.resId)
+        }
+    }
+
+    @Test fun aForwardingAddressLeadsToThePortal() = runTest {
+        val c = client(server.url("/fwd").toString())
+        assertEquals(listOf("UK News"), StalkerSource(7, c).liveCategories().map { it.name })
+        assertEquals(server.url("/").toString().trimEnd('/'), c.base)
+    }
+
+    @Test fun moviesOffDoesNotReadTheFilmPagesForSeries() = runTest {
+        val s = StalkerSource(7, client(), moviesOff = true)
+        assertEquals(listOf("400"), s.series().map { it.remoteId }); assertEquals(listOf("20"), s.seriesCategories().map { it.remoteId })
+        assertTrue(requests.none { it.requestUrl!!.queryParameter("type") == "vod" })
+    }
+
+    @Test fun pagesStillComeInFullAfterTooManyRequests() = runTest {
+        val s = source(); s.liveCategories(); busy = 3
+        assertEquals(listOf("Film A", "Film B"), s.movies().map { it.name })
+    }
+
     @Test fun noPortalIsExplained() = runTest {
         try { StalkerSource(7, client(server.url("/nothing/").toString())).liveCategories(); fail() } catch (e: StalkerException) {
             assertTrue(e.message!!, e.message!!.startsWith("No Stalker portal found"))
@@ -209,6 +236,12 @@ class StalkerSourceTest {
         assertEquals("MyBox", headers["User-Agent"])
         assertEquals("http://plain/a.ts", links.resolve("http://plain/a.ts"))
         try { links.resolve(StalkerLink(8, "itv", "x").toString()); fail() } catch (e: StalkerException) { assertEquals("This playlist was removed", e.message) }
+    }
+
+    @Test fun aLinkWithoutItsStreamNumberGetsTheChannels() {
+        val cmd = "ffmpeg http://p/play/live.php?mac=00:1A&stream=25211&extension=ts"
+        assertEquals("http://p/play/live.php?mac=00:1A&stream=25211&play_token=x", withStreamId("http://p/play/live.php?mac=00:1A&stream=&play_token=x", cmd))
+        assertEquals("http://p/a?stream=7&t=x", withStreamId("http://p/a?stream=7&t=x", cmd)); assertEquals("http://p/a?stream=", withStreamId("http://p/a?stream=", "ffmpeg http://p/1"))
     }
 
     @Test fun helpers() {

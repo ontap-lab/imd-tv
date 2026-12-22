@@ -8,6 +8,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import java.io.File
 import java.io.IOException
@@ -41,10 +42,11 @@ class Timeshift(internal val files: ShiftFiles, private val upstream: DataSource
         var out: ShiftFiles.Writer? = null
         var failed = IOException("live stream ended")
         try {
-            upstream.open(spec)
-            val buf = ByteArray(64 * 1024)
+            openUpstream()
+            val buf = ByteArray(maxOf(64 * 1024, files.chunk))
+            val reader = ChunkReader(upstream, files.chunk)
             while (!closed) {
-                val n = upstream.read(buf, 0, buf.size)
+                val n = reader.read(buf)
                 if (n == C.RESULT_END_OF_INPUT) break
                 var done = 0
                 while (done < n) {
@@ -75,6 +77,20 @@ class Timeshift(internal val files: ShiftFiles, private val upstream: DataSource
     }, "timeshift").apply { isDaemon = true }
 
     fun start() = apply { pump.start() }
+
+    /** A provider that still counts the last channel's connection refuses the new one (409, 5xx) for a moment: ask again soon. */
+    private fun openUpstream() {
+        for (wait in REFUSED_WAIT_MS) {
+            try { upstream.open(spec); return } catch (e: HttpDataSource.InvalidResponseCodeException) {
+                if (closed || e.responseCode != 409 && e.responseCode < 500) throw e
+                android.util.Log.i(LiveTsDataSource.TAG, "refused (${e.responseCode}), asking again in $wait ms")
+            }
+            runCatching { upstream.close() }
+            Thread.sleep(wait)
+            if (closed) throw IOException("closed")
+        }
+        upstream.open(spec)
+    }
 
     /** Drops whole files from the front while what follows them still covers the limit. */
     private fun evict(now: Long) {
@@ -116,19 +132,38 @@ class Timeshift(internal val files: ShiftFiles, private val upstream: DataSource
     /** An error the player doesn't retry by itself: its retry would play the buffer again from where this source began. */
     private fun gone(cause: IOException?) = DataSourceException(cause, PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
 
-    override fun close() {
+    override fun close(): Thread {
         closed = true
         synchronized(lock) { lock.notifyAll() }
         pump.interrupt()
         // A read blocked in the socket isn't woken by the interrupt: the connection must go, the account may allow only one.
         Thread({
-            pump.join(300)
+            pump.join(100)
             if (pump.isAlive) { runCatching { upstream.close() }; pump.join(5_000) }
             runCatching { files.deleteAll() }
         }, "timeshift-close").apply { isDaemon = true }.start()
+        return pump
     }
 
-    private companion object { const val MARK_MS = 500L }
+    private companion object { const val MARK_MS = 500L; val REFUSED_WAIT_MS = longArrayOf(300, 600, 1_000) }
+}
+
+/**
+ * Opens [upstream] once [last], which closes the last channel's connection, has ended: opened side by side, a login that allows
+ * one connection refused the new channel for seconds (409; user, 19 Dec). At most [MAX_MS], in case the old one hangs.
+ */
+@OptIn(UnstableApi::class)
+class AfterClose(private val upstream: DataSource, private val last: Thread) : DataSource by upstream {
+    override fun open(dataSpec: DataSpec): Long {
+        if (last.isAlive) {
+            val t = System.nanoTime()
+            try { last.join(MAX_MS) } catch (e: InterruptedException) { Thread.currentThread().interrupt(); throw java.io.InterruptedIOException() }
+            android.util.Log.i(LiveTsDataSource.TAG, "waited ${(System.nanoTime() - t) / 1_000_000} ms for the last connection to close${if (last.isAlive) ": still open" else ""}")
+        }
+        return upstream.open(dataSpec)
+    }
+    override fun getResponseHeaders(): Map<String, List<String>> = upstream.responseHeaders // a Java default method: "by" leaves it out
+    private companion object { const val MAX_MS = 2_000L }
 }
 
 /** Plays [shift] from byte [from]. */

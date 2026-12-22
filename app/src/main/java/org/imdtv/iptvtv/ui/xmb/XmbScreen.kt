@@ -150,7 +150,7 @@ fun XmbScreen(
         if (s.total > s.items.size) stringResource(R.string.vod_search_count_of, s.items.size, s.total) else "${s.total}"
     }
     val items: List<String> = when (x.column) {
-        XmbColumn.SETTINGS -> SettingsGroup.entries.map { androidx.compose.ui.res.stringResource(it.labelRes) }
+        XmbColumn.SETTINGS -> org.imdtv.iptvtv.ui.settings.settingsGroups(home = false).map { androidx.compose.ui.res.stringResource(it.labelRes) }
         XmbColumn.LIVE -> rail.orEmpty().map { it.entry.titleText() }
         XmbColumn.RECORDINGS -> recordings.map { r -> listOf(r.title, recordingStatus(app, r)).filter { it.isNotEmpty() }.joinToString(" · ") }
         XmbColumn.SEARCH -> listOf(if (query.isEmpty()) searchPlaceholder else searchLabel) + searchSections.mapIndexed { i, t ->
@@ -211,7 +211,7 @@ fun XmbScreen(
 
     val click = {
         when {
-            !inFolder && x.column == XmbColumn.SETTINGS -> SettingsGroup.entries.getOrNull(x.item)?.let(onSettings)
+            !inFolder && x.column == XmbColumn.SETTINGS -> org.imdtv.iptvtv.ui.settings.settingsGroups(home = false).getOrNull(x.item)?.let(onSettings)
             !inFolder && x.column == XmbColumn.RECORDINGS -> recordingMenu = recordings.getOrNull(x.item)
             !inFolder && x.column == XmbColumn.SEARCH && x.item == 0 -> { editing = true }
             onVodBar -> { editing = true }
@@ -341,8 +341,7 @@ fun XmbScreen(
                         Box(Modifier.size(150.dp, 225.dp).clip(RoundedCornerShape(6.dp)).background(Color(0x26FFFFFF))) {
                             v.poster?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
                         }
-                        Text(details[v.detailKey]?.plot.orEmpty(), fontSize = 13.sp, lineHeight = 18.sp, color = Color.White, maxLines = 6,
-                            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+                        org.imdtv.iptvtv.ui.ScrollingText(details[v.detailKey]?.plot.orEmpty(), maxLines = 6, fontSize = 13.sp, lineHeight = 18.sp, color = Color.White, modifier = Modifier.padding(top = 8.dp))
                     }
                 }
             }

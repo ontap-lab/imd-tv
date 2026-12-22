@@ -8,6 +8,7 @@
     <string name="live_err_drm">DRM hatası (%1$s): lisans veya anahtarlar reddedildi ya da bu cihaz bu DRM\'yi oynatamıyor</string>
     <string name="live_err_no_stream_link">Portal bir yayın bağlantısı vermedi</string>
     <string name="live_err_unsupported_format">Desteklenmeyen yayın biçimi</string>
+    <string name="live_err_no_video">Sunucu video göndermedi</string>
     <string name="live_exit_hint">Uygulamadan çıkmak için %1$s tuşuna basın</string>
     <string name="live_from_the_guide">Rehberden</string>
     <string name="live_hero_aired_at">%1$s · Yayın saati %2$s</string>
@@ -179,4 +180,29 @@
     <string name="tt_fastext_watch">OK İzle</string>
     <string name="tt_fastext_options">OK basılı tut Seçenekler</string>
     <string name="tt_fastext_menu">Geri Menü</string>
+    <string name="live_menu_sleep">Uyku zamanlayıcı: %1$s</string>
+    <string name="live_sleep_title">Uyku zamanlayıcı</string>
+    <string name="live_sleep_off">Kapalı</string>
+    <string name="live_sleep_left">%1$d dk kaldı</string>
+    <string name="live_sleep_minutes">%1$d dakika</string>
+    <string name="live_sleep_warning">Uyku zamanlayıcı: canlı TV 1 dakika içinde duracak</string>
+    <string name="live_menu_source">Kaynak</string>
+    <string name="multi_frame_picture">Çerçeve: görüntünün çevresinde</string>
+    <string name="multi_frame_tile">Çerçeve: kutucuğun çevresinde</string>
+    <string name="live_menu_audio_track">Ses: %1$s</string>
+    <string name="live_menu_subtitle_track">Altyazı parçası: %1$s</string>
+    <string name="live_menu_audio_title">Ses</string>
+    <string name="live_menu_subtitle_title">Altyazı parçası</string>
+    <string name="live_tab_home">Ana Sayfa</string>
+    <string name="osd_time_left">%1$s kaldı</string>
+    <string name="osd_ends_at">Bitiş %1$s</string>
+    <string name="multi_leave_title">Multi-Watch\'tan çıkılsın mı?</string>
+    <string name="multi_leave_close">Multi-Watch\'u kapat</string>
+    <string name="multi_leave_keep">Sonrası için sakla</string>
+    <string name="live_menu_series">Diziyi kaydet</string>
+    <string name="live_menu_series_title">Diziyi kaydet: %1$s</string>
+    <string name="live_menu_timed">Belirli bir saatte kaydet</string>
+    <string name="live_menu_timed_start">Kayıt başlangıcı</string>
+    <string name="live_menu_timed_length">%1$s itibarıyla kayıt süresi</string>
+    <string name="live_reminder_switching">%1$s itibarıyla geçilir</string>
 </resources>

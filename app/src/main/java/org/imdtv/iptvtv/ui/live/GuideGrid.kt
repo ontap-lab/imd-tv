@@ -1,7 +1,8 @@
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package org.imdtv.iptvtv.ui.live
 
-import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.composed
 import org.imdtv.iptvtv.ui.onSwipe
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -123,8 +124,8 @@ fun GridStyle.forGuide(multiLine: Boolean, epgScale: Float = 1f): GridStyle {
 fun GuideLines(content: @Composable () -> Unit) =
     CompositionLocalProvider(androidx.tv.material3.LocalTextStyle provides androidx.tv.material3.LocalTextStyle.current.copy(lineHeight = androidx.compose.ui.unit.TextUnit.Unspecified), content = content)
 
-/** Wide channel names (#20): twice the channel column; the programmes give up that width, so the grid's width stays the same. */
-fun GridStyle.wideChannels() = copy(channelCol = channelCol * 2, dpPerMin = (dpPerMin * windowMin - channelCol) / windowMin)
+/** Channel Name Width (#20, #223): [scale] times the channel column; the programmes give up (or get) the difference, so the grid's width stays the same. */
+fun GridStyle.wideChannels(scale: Float = 2f) = copy(channelCol = channelCol * scale, dpPerMin = (dpPerMin * windowMin - channelCol * (scale - 1)) / windowMin)
 
 /** Celestial Glass: mockup 01, 420px per half hour (1dp = 2px on a 1080p TV). */
 // 150 min (195 + 5 + 150 × 5.9 = 1085dp) runs off the right edge of the screen on purpose (user, 2026-11-16).
@@ -155,6 +156,14 @@ private val CELL = RoundedCornerShape(4.dp)
 private val SEPARATOR = Color(0x40FFFFFF)
 private val FOCUS_BORDER = Color(0xCCFFFFFF)
 
+/** Wrap Around the Channel List: the row [key] goes to from row [i] at an end of [count] rows; null = an ordinary move. */
+internal fun wrapRow(i: Int, count: Int, key: Key): Int? = when {
+    count < 2 -> null
+    key == Key.DirectionUp && i == 0 -> count - 1
+    key == Key.DirectionDown && i == count - 1 -> 0
+    else -> null
+}
+
 /** Header (Today + times), the channel rows and the now line. Left at the window start calls [onLeftAtStart];
  *  with [onUpAtTop], Up on the first row calls it instead of moving focus. */
 @Composable
@@ -169,10 +178,10 @@ fun GuideGrid(
     val logoSource by vm.logoSource.collectAsState()
     val display = vm.settings.collectAsState().value.guideDisplay
     val logos = logoSource.takeIf { display != org.imdtv.iptvtv.data.settings.GuideChannelDisplay.NAME }
-    val wide = vm.settings.collectAsState().value.wideGuideNames
+    val wide = vm.settings.collectAsState().value.channelWidth.scale
     val markPlaying = vm.settings.collectAsState().value.markPlaying
     val playingId by vm.previewingId.collectAsState()
-    val grid = remember(base, wide) { if (wide) base.wideChannels() else base }
+    val grid = remember(base, wide) { if (wide != 1f) base.wideChannels(wide) else base }
     val style = remember(grid, multiLine, epg) { grid.forGuide(multiLine, epg) }
     val listed by vm.channels.collectAsState()
     val move = state.rowMove
@@ -281,6 +290,11 @@ fun GuideGrid(
                                     return@onPreviewKeyEvent true
                                 }
                                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                if (vm.settings.value.wrapChannelList) wrapRow(i, channels.size, e.key)?.let { j ->
+                                    // Held, the list stops at its end; a fresh press goes round.
+                                    if (e.nativeKeyEvent.repeatCount == 0) { state.focusIndex = j; scope.launch { state.list.scrollToItem(j); state.refocus() } }
+                                    return@onPreviewKeyEvent true
+                                }
                                 when (e.key) {
                                     Key.DirectionUp -> if (i == 0 && onUpAtTop != null) { onUpAtTop(); true } else false
                                     // A screen of rows at a time, focus keeping its place on screen (issue #10).
@@ -350,12 +364,14 @@ fun GuideGrid(
 private fun leftKey(e: androidx.compose.ui.input.key.KeyEvent, hold: IntArray, ch: ChannelEntity, progs: List<GuideProgramme>, windowMin: Int,
                     vm: LiveViewModel, onHold: () -> Unit, openRail: () -> Unit): Boolean {
     val repeat = e.nativeKeyEvent.repeatCount > 0
+    // #230 (setting): a tap at the start opens the categories, a hold goes back in time on a catch-up channel.
+    val swap = vm.settings.value.leftHoldCatchUp && ch.hasCatchUp && !vm.inPast.value
     when {
         e.type == KeyEventType.KeyDown && !repeat -> hold[0] = 1
-        e.type == KeyEventType.KeyDown -> if (hold[0] == 1) { hold[0] = 2; onHold() }
+        e.type == KeyEventType.KeyDown -> if (hold[0] == 1) { hold[0] = 2; if (swap) vm.enterPast(ch, windowMin) else onHold() }
         e.type == KeyEventType.KeyUp -> {
             if (hold[0] == 1 && !vm.moveCursor(progs, -1, windowMin, ch.archiveDays)) {
-                if (ch.hasCatchUp && !vm.inPast.value) vm.enterPast(ch, windowMin) else openRail()
+                if (ch.hasCatchUp && !vm.inPast.value && !swap) vm.enterPast(ch, windowMin) else openRail()
             }
             hold[0] = 0
         }
@@ -434,7 +450,7 @@ private fun GuideRow(
             ) {
                 val fg = if (moving) Color.Black else if (fill) colors.onFocus else Color.White
                 // The focused row scrolls a name too long for its box (issue #5); multi-line names wrap instead.
-                val marquee = f && style.lines == 1 && android.os.Build.VERSION.SDK_INT >= 29 // see Modifier.marquee
+                val marquee = f && style.lines == 1
                 val number = (ch.customNumber ?: ch.number)?.takeIf { org.imdtv.iptvtv.ui.LocalShowNumbers.current }
                 val nameText = @Composable { Text(name, fontSize = style.sp(14f) * org.imdtv.iptvtv.ui.LocalTitleScale.current, fontWeight = style.font, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 if (logo != null && display == org.imdtv.iptvtv.data.settings.GuideChannelDisplay.BOTH) {
@@ -550,11 +566,26 @@ fun CatchUpClock(color: Color, modifier: Modifier = Modifier) {
 }
 
 /**
- * Scrolling text, except on Android 9 and older: there Compose draws it through a ViewLayer that crashed with "LayoutNode
- * should be attached to an owner" once the text had left the screen (Sony Bravia, emailed log 12 Dec 2026). Those boxes get "…".
+ * Text longer than its space scrolls to its end and back [times] times, pausing at each end (user, 21 Dec: back and forth,
+ * not a marquee's wrap-around). A plain scroll with no graphics layer, so it runs on Android 9 and older too: basicMarquee's
+ * ViewLayer crashed there with "LayoutNode should be attached to an owner" (Sony Bravia, emailed log 12 Dec 2026).
  */
-fun Modifier.marquee(times: Int): Modifier =
-    if (android.os.Build.VERSION.SDK_INT >= 29) basicMarquee(times) else this
+fun Modifier.marquee(times: Int): Modifier = composed {
+    val scroll = androidx.compose.foundation.rememberScrollState()
+    androidx.compose.runtime.LaunchedEffect(scroll.maxValue, times) {
+        scroll.scrollTo(0)
+        val px = scroll.maxValue
+        if (px <= 0) return@LaunchedEffect
+        val go = androidx.compose.animation.core.tween<Float>((px * MARQUEE_MS_PER_PX).toInt(), easing = androidx.compose.animation.core.LinearEasing)
+        repeat(times) {
+            kotlinx.coroutines.delay(MARQUEE_PAUSE_MS); scroll.animateScrollTo(px, go)
+            kotlinx.coroutines.delay(MARQUEE_PAUSE_MS); scroll.animateScrollTo(0, go)
+        }
+    }
+    clipToBounds().horizontalScroll(scroll, enabled = false)
+}
+private const val MARQUEE_PAUSE_MS = 1200L
+private const val MARQUEE_MS_PER_PX = 12f
 
 /** A key reaching the grid this soon after the rail opened belongs to the press that opened it (e.g. the hold's repeats). */
 internal fun railStillOpening(openedAt: Long, now: Long) = now - openedAt < RAIL_OPENING_MS

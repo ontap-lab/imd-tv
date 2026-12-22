@@ -52,10 +52,12 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
         // first start is kept on disk: Android may have killed the app too.
         val starts = applicationContext.getSharedPreferences("epg_runs", Context.MODE_PRIVATE)
         val firstStart = if (runAttemptCount == 0) null else starts.getLong(id.toString(), 0L).takeIf { it > 0 }
-        if (runAttemptCount == 0) starts.edit().putLong(id.toString(), started).apply()
+        // Also a restart whose start isn't known (a finished run Android stopped in its last moment keeps its attempt count): without
+        // one, every restart imported everything again and never got done in 10 minutes (email 19 Dec: attempt 118, a day of updating).
+        if (firstStart == null) starts.edit().putLong(id.toString(), started).apply()
         Log.i(EpgImporter.TAG, "Guide refresh started (attempt ${runAttemptCount + 1}${if (overdueOnly) ", overdue guides" else ""})")
         // The active playlist first: it's the guide on screen.
-        for (p in c.db.providerDao().all().sortedBy { it.id != active }) {
+        for (p in c.db.providerDao().all().filter { it.enabled || it.id == active }.sortedBy { it.id != active }) { // #182: switched off, no update
             if (p.type.mediaServer) {
                 // No live channels. 0.7.0 could make Plex active, which gave it open-source guide files to import: drop them.
                 c.db.epgDao().sources(p.id).forEach { s ->
@@ -101,6 +103,7 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
             val m = c.epgMatcher.rematch(p.id, mode)
             Log.i(EpgImporter.TAG, "Provider ${p.id}: ${m.matched} matched (${m.borrowed} borrowed), ${m.unmatched} unmatched in ${System.currentTimeMillis() - t} ms")
         }
+        runCatching { c.recordRules.apply() }.onFailure { if (it is CancellationException) throw it; Log.w(EpgImporter.TAG, "recording rules failed", it) }
         val again = if (overdueOnly) retryOverdue(failed, runAttemptCount) else shouldRetry(attempted, failed)
         if (again) return Result.retry()
         starts.edit().remove(id.toString()).apply()

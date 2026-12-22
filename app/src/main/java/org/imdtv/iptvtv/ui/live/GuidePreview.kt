@@ -59,8 +59,26 @@ import org.imdtv.iptvtv.data.repo.GuideProgramme
 import org.imdtv.iptvtv.ui.clockTime
 import org.imdtv.iptvtv.ui.duration
 
+private val kept = ArrayDeque<Pair<List<Any>, java.lang.ref.SoftReference<List<ImageBitmap>>>>()
+
+/** [make]'s pictures, kept for the next time the same [key] is asked for: drawing the gradients again froze the guide for
+ *  about half a second on each return from full screen (Thomson, 20 Dec). Main thread only; never draw on the result. */
+internal fun keptBitmaps(key: List<Any>, make: () -> List<ImageBitmap>): List<ImageBitmap> {
+    val old = kept.firstOrNull { it.first == key }
+    val made = old?.second?.get() ?: make()
+    kept.remove(old)
+    kept.addFirst(key to java.lang.ref.SoftReference(made))
+    while (kept.size > KEPT) kept.removeLast()
+    return made
+}
+private const val KEPT = 3 // a full-screen one is 8 MB
+
 /** Draws the guide background as it appears at [origin] of a [screen]-sized backdrop, into a bitmap of [size]. */
-internal fun backgroundBitmap(colors: ThemeColors, density: androidx.compose.ui.unit.Density, size: Size, origin: Offset, screenSize: Size): ImageBitmap {
+internal fun backgroundBitmap(colors: ThemeColors, density: androidx.compose.ui.unit.Density, size: Size, origin: Offset, screenSize: Size): ImageBitmap =
+    if (origin != Offset.Zero) drawBackground(colors, density, size, origin, screenSize)
+    else keptBitmaps(listOf("background", colors, size, screenSize)) { listOf(drawBackground(colors, density, size, origin, screenSize)) }[0]
+
+private fun drawBackground(colors: ThemeColors, density: androidx.compose.ui.unit.Density, size: Size, origin: Offset, screenSize: Size): ImageBitmap {
     val screen = if (screenSize.width > 0f && screenSize.height > 0f) screenSize else size // not measured yet on the first frame
     val img = ImageBitmap(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1))
     CanvasDrawScope().draw(density, androidx.compose.ui.unit.LayoutDirection.Ltr, androidx.compose.ui.graphics.Canvas(img), size) {
@@ -80,20 +98,22 @@ enum class PreviewEdge { FADE, NONE, RIM }
 
 @Composable
 fun Preview(vm: LiveViewModel, visible: Boolean, screen: Size, modifier: Modifier, edge: PreviewEdge = PreviewEdge.FADE,
-            /** RIM on a flat page (TV Friend): its colour for the corners, so they don't show as a lighter square. */ flatBg: Color? = null,
-            /** The LIVE tag's distance from the top and right edges (the defaults suit the big Glass preview). */ liveTop: androidx.compose.ui.unit.Dp = 52.dp, liveEnd: androidx.compose.ui.unit.Dp = 45.dp) {
+            /** A flat page's colour (TV Friend), for the corners or the fade: the gradient would show as a lighter square. */ flatBg: Color? = null,
+            /** The LIVE tag's distance from the top and right edges (the defaults suit the big Glass preview). */ liveTop: androidx.compose.ui.unit.Dp = 62.dp, liveEnd: androidx.compose.ui.unit.Dp = 45.dp) {
     var origin by remember { mutableStateOf(Offset.Zero) }
     val colors = LocalTheme.current.colors
     Box(modifier.size(530.dp, 300.dp).onGloballyPositioned { origin = it.positionInRoot() }) {
         // SurfaceView (PlayerView default): video goes to a hardware overlay, so playing it doesn't redraw the UI.
         if (visible && !LocalHoldPreview.current) {
+            val radio = vm.player.formats.collectAsState().value.radio
             AndroidView(
                 factory = { ctx -> PlayerView(ctx).apply {
                     useController = false
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT // the video surface isn't clipped to the box: zoom would spill a 4:3 picture outside it
-                    setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                     vm.player.attach(this)
                 } },
+                // See-through, so the last picture stays up during a channel change; black on radio, or a TV channel's last picture stays under its sound.
+                update = { it.setShutterBackgroundColor(if (radio) android.graphics.Color.BLACK else android.graphics.Color.TRANSPARENT) },
                 onRelease = { vm.player.detach(it) },
                 modifier = Modifier.fillMaxSize(),
             )
@@ -116,22 +136,26 @@ fun Preview(vm: LiveViewModel, visible: Boolean, screen: Size, modifier: Modifie
             onDrawBehind { drawImage(corners) }
         }.border(1.dp, Brush.linearGradient(listOf(Color(0xB3FFFFFF), Color(0x26FFFFFF))), RoundedCornerShape(16.dp)))
         if (edge == PreviewEdge.FADE) Box(Modifier.fillMaxSize().drawWithCache {
-            val bg = backgroundBitmap(colors, this, size, origin, screen)
-            val left = ImageBitmap(size.width.toInt(), size.height.toInt())
-            CanvasDrawScope().draw(this, layoutDirection, androidx.compose.ui.graphics.Canvas(left), size) {
-                drawImage(bg)
-                drawRect(Brush.horizontalGradient(0f to Color.Black, .45f to Color.Transparent), blendMode = BlendMode.DstIn)
-            }
-            val bottom = ImageBitmap(size.width.toInt(), size.height.toInt())
-            CanvasDrawScope().draw(this, layoutDirection, androidx.compose.ui.graphics.Canvas(bottom), size) {
-                drawImage(bg)
-                drawRect(Brush.verticalGradient(.6f to Color.Transparent, 1f to Color.Black), blendMode = BlendMode.DstIn)
+            if (screen == Size.Zero) return@drawWithCache onDrawBehind {} // not measured yet: it would all be drawn twice
+            val (left, bottom) = keptBitmaps(listOfNotNull("fade", colors, size, origin, screen, flatBg)) {
+                val bg = if (flatBg == null) drawBackground(colors, this, size, origin, screen) else null
+                val left = ImageBitmap(size.width.toInt(), size.height.toInt())
+                CanvasDrawScope().draw(this, layoutDirection, androidx.compose.ui.graphics.Canvas(left), size) {
+                    if (bg != null) drawImage(bg) else drawRect(flatBg!!)
+                    drawRect(Brush.horizontalGradient(0f to Color.Black, .45f to Color.Transparent), blendMode = BlendMode.DstIn)
+                }
+                val bottom = ImageBitmap(size.width.toInt(), size.height.toInt())
+                CanvasDrawScope().draw(this, layoutDirection, androidx.compose.ui.graphics.Canvas(bottom), size) {
+                    if (bg != null) drawImage(bg) else drawRect(flatBg!!)
+                    drawRect(Brush.verticalGradient(.6f to Color.Transparent, 1f to Color.Black), blendMode = BlendMode.DstIn)
+                }
+                listOf(left, bottom)
             }
             onDrawBehind { drawImage(left); drawImage(bottom) }
         })
         // Not over catch-up (#140: it keeps playing here after Back).
         if (vm.previewingId.collectAsState().value != null && vm.settings.collectAsState().value.showLiveBadge) Row(
-            Modifier.align(Alignment.TopEnd).padding(top = liveTop, end = liveEnd).clip(RoundedCornerShape(10.dp)) // below the menu row's Cloudflare ping (it sat over it)
+            Modifier.align(Alignment.TopEnd).padding(top = liveTop, end = liveEnd).clip(RoundedCornerShape(10.dp)) // below the line under the clock: playlist name, ping (it sat over it)
                 .background(Color(0x59000000)).padding(horizontal = 7.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -146,7 +170,7 @@ fun Preview(vm: LiveViewModel, visible: Boolean, screen: Size, modifier: Modifie
 @Composable
 private fun HeaderTitle(text: String, fontSize: androidx.compose.ui.unit.TextUnit, modifier: Modifier, fontWeight: FontWeight? = null) = androidx.compose.runtime.key(text) {
     Text(text, fontSize = fontSize, fontWeight = fontWeight, color = Color.White, maxLines = 1,
-        overflow = if (android.os.Build.VERSION.SDK_INT >= 29) androidx.compose.ui.text.style.TextOverflow.Clip else androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        overflow = androidx.compose.ui.text.style.TextOverflow.Clip,
         modifier = modifier.marquee(MARQUEE_TIMES))
 }
 
@@ -230,8 +254,12 @@ fun Hero(ch: ChannelEntity?, name: String, progs: List<GuideProgramme>, now: Lon
 @Composable
 fun heroProgrammes(vm: LiveViewModel, ch: ChannelEntity?, programmes: Map<Long, List<GuideProgramme>>, listed: List<ChannelEntity>): List<GuideProgramme> {
     val outside = ch != null && listed.none { it.id == ch.id }
-    val own = androidx.compose.runtime.produceState(emptyList<GuideProgramme>(), ch?.id, outside) {
-        value = if (outside && ch != null) vm.windowProgrammes(ch) else emptyList()
+    val own = androidx.compose.runtime.produceState<List<GuideProgramme>?>(null, ch?.id, outside) {
+        value = if (outside && ch != null) vm.windowProgrammes(ch) else null
     }.value
-    return if (outside) own else programmes[ch?.id].orEmpty()
+    val now = if (outside) own else programmes[ch?.id]
+    // #226: while a category change reloads them, keep showing this channel's last programmes (no "no guide information" flash).
+    val last = androidx.compose.runtime.remember { arrayOfNulls<Pair<Long, List<GuideProgramme>>>(1) }
+    if (ch != null && !now.isNullOrEmpty()) last[0] = ch.id to now
+    return now?.takeIf { it.isNotEmpty() } ?: last[0]?.takeIf { it.first == ch?.id }?.second.orEmpty()
 }

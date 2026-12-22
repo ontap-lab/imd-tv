@@ -1,5 +1,7 @@
 package org.imdtv.iptvtv.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import org.imdtv.iptvtv.data.source.uiText
 import org.imdtv.iptvtv.R
 import android.app.Application
@@ -42,6 +44,8 @@ sealed interface Screen {
     data class Setup(val editId: Long? = null) : Screen
     data class Settings(val group: org.imdtv.iptvtv.ui.settings.SettingsGroup = org.imdtv.iptvtv.ui.settings.SettingsGroup.PLAYLISTS) : Screen
     data object Live : Screen
+    /** 1.3: the glass themes' Home tab. */
+    data object Home : Screen
     data object Vod : Screen
     data object Search : Screen
     data class Detail(val item: VodItem) : Screen
@@ -61,7 +65,7 @@ enum class RootBack { FOCUS_MENU, SHOW_HINT, EXIT }
  * With [confirmExit] off, Back at a root exits at once.
  */
 fun rootBack(top: Screen, menuFocused: Boolean, hintShowing: Boolean, confirmExit: Boolean) = when {
-    !confirmExit || (top != Screen.Live && top != Screen.Vod && top != Screen.Search && top != Screen.Recordings && top != Screen.Sports) -> RootBack.EXIT
+    !confirmExit || (top != Screen.Live && top != Screen.Home && top != Screen.Vod && top != Screen.Search && top != Screen.Recordings && top != Screen.Sports) -> RootBack.EXIT
     !menuFocused -> RootBack.FOCUS_MENU
     !hintShowing -> RootBack.SHOW_HINT
     else -> RootBack.EXIT
@@ -71,6 +75,7 @@ fun rootBack(top: Screen, menuFocused: Boolean, hintShowing: Boolean, confirmExi
 fun startStack(hasProvider: Boolean, s: AppSettings, lastChannelExists: Boolean): List<Screen> = when {
     !hasProvider -> listOf(Screen.Setup())
     s.lastChannelOnStart && s.lastLiveChannelId != null && lastChannelExists -> listOf(Screen.Live, Screen.Player("", live = true))
+    s.homePage -> listOf(Screen.Home)
     else -> listOf(Screen.Live)
 }
 
@@ -86,6 +91,8 @@ data class FormState(
     val countries: List<org.imdtv.iptvtv.data.db.CountryCount>? = null,
     val popular: List<org.imdtv.iptvtv.data.catalogue.PopularCountry>? = null, val favourites: Int = 0,
     val job: FormJob = FormJob.ADD, val notice: String? = null, val name: String = "", val m3u: Boolean = false, val guide: Boolean = true, val providerId: Long? = null,
+    /** The Dispatcharr key check failed ([error] says why): the form offers Save anyway. */
+    val keyAnyway: Boolean = false,
 )
 
 /** Navigation stack, provider setup form and the shared player. */
@@ -129,13 +136,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val start = startStack(hasProvider, s, last != null)
             if (start.last() is Screen.Player && last != null) {
                 startChannel.value = last
-                stack.value = listOf(Screen.Live, Screen.Player(last.displayName(org.imdtv.iptvtv.data.catalogue.channelStrip(c.db.providerDao().get(last.providerId)?.nameStrip, s.removeNameSymbols)), live = true))
+                stack.value = listOf(Screen.Live, Screen.Player(last.displayName(org.imdtv.iptvtv.data.catalogue.channelStrip(c.db.providerDao().get(last.providerId)?.nameStrip, s.removeNameSymbols, s.capitaliseNames)), live = true))
             } else {
+                if (start == listOf(Screen.Home)) tab.value = Tab.HOME
                 stack.value = start
             }
             val (kind, id) = org.imdtv.iptvtv.home.WatchNext.vodTarget(link) ?: return@launch
             val item = (if (kind == Kind.MOVIE) c.db.movieDao().byIds(listOf(id)).firstOrNull()?.item() else c.db.seriesDao().byIds(listOf(id)).firstOrNull()?.item())
             if (item != null && hasProvider) { tab.value = if (kind == Kind.MOVIE) Tab.MOVIES else Tab.SERIES; stack.value = listOf(Screen.Vod, Screen.Detail(item)) }
+        }
+    }
+
+    /** #228: back after a while away (the TV switched off) on the guide or Home: "Last channel on start" plays it full screen, as a fresh start would. */
+    fun lastChannelAfterAway() {
+        val top = stack.value.last()
+        if (top != Screen.Live && top != Screen.Home) return
+        viewModelScope.launch {
+            val s = c.settings.settings.first()
+            if (!s.lastChannelOnStart) return@launch
+            val last = s.lastLiveChannelId?.let { c.db.channelDao().get(it) }?.takeIf { it.providerId == c.providerRepository.activeProviderId.first() } ?: return@launch
+            if (stack.value.last() != top) return@launch
+            startChannel.value = last
+            stack.value = stack.value + Screen.Player(last.displayName(org.imdtv.iptvtv.data.catalogue.channelStrip(c.db.providerDao().get(last.providerId)?.nameStrip, s.removeNameSymbols, s.capitaliseNames)), live = true)
         }
     }
 
@@ -154,10 +176,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun selectTab(t: Tab) {
         if (pickingMulti && t != Tab.LIVE) { pickingMulti = false; dropTiles() } // gave up adding: the hidden tiles stop
         if (t == Tab.SETTINGS) { push(Screen.Settings()); return }
-        // The live preview shouldn't keep playing behind Movies/Series; Celestial Q shows it in its left column on every page (Sky Q).
-        if (t != Tab.LIVE && settings.value.theme != org.imdtv.iptvtv.data.settings.ThemeId.CELESTIAL_Q) player.stop()
+        // The live preview shouldn't keep playing behind Movies/Series (Home shows it too); Celestial Q shows it in its left column on every page (Sky Q).
+        if (t != Tab.LIVE && t != Tab.HOME && settings.value.theme != org.imdtv.iptvtv.data.settings.ThemeId.CELESTIAL_Q) player.stop()
         tab.value = t
-        stack.value = listOf(when (t) { Tab.LIVE -> Screen.Live; Tab.SEARCH -> Screen.Search; Tab.RECORDINGS -> Screen.Recordings; Tab.SPORTS -> Screen.Sports; else -> Screen.Vod })
+        stack.value = listOf(when (t) { Tab.HOME -> Screen.Home; Tab.LIVE -> Screen.Live; Tab.SEARCH -> Screen.Search; Tab.RECORDINGS -> Screen.Recordings; Tab.SPORTS -> Screen.Sports; else -> Screen.Vod })
     }
 
     fun addPlaylist() { resetForm(); push(Screen.Setup()) }
@@ -186,7 +208,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** A finished (or stopped) recording, from where it was left. */
     fun playRecording(r: org.imdtv.iptvtv.recording.RecordingEntity) {
         val location = r.location ?: return
-        player.playRecording(location, r.positionMs)
+        if (r.serverId == null) player.playRecording(location, r.positionMs)
+        else viewModelScope.launch { player.playRecording(location, r.positionMs, org.imdtv.iptvtv.recording.recordingHeaders(r, c.db.providerDao().get(r.providerId)?.password)) }
         push(Screen.Player(r.title, live = false, recordingId = r.id))
     }
 
@@ -210,13 +233,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun removeFromMulti(ch: org.imdtv.iptvtv.data.db.ChannelEntity) {
         multi.value = multi.value.filter { it.id != ch.id }
         dropTiles(multi.value.mapTo(HashSet()) { it.id })
-        if (multi.value.isEmpty() && stack.value.last() == Screen.MultiWatch) back()
+        if (multi.value.isEmpty() && stack.value.last() == Screen.MultiWatch && !multiPickerOpen) back() // the panel open: still choosing
     }
 
     /** #81: [ch] takes the main picture. */
     fun makeMultiMain(ch: org.imdtv.iptvtv.data.db.ChannelEntity) { multi.value = listOf(ch) + multi.value.filter { it.id != ch.id } }
 
+    fun setMultiFrame(on: Boolean) { viewModelScope.launch { c.settings.update { it.copy(multiFrame = on) } } }
     fun setMultiPip(on: Boolean) { viewModelScope.launch { c.settings.update { it.copy(multiPip = on) } } }
+
+    /** 1.3: Multi-Watch's channel panel is open (Home's card, the "+ Add a channel" tile, a tile's Add channel). */
+    var multiPickerOpen by androidx.compose.runtime.mutableStateOf(false)
+
+    /** Home's Multi-Watch card: Multi-Watch with its channel panel open, even with no channel in it yet. */
+    fun openMultiWatch() {
+        multiPickerOpen = true
+        if (stack.value.last() != Screen.MultiWatch) { player.toBackground(); push(Screen.MultiWatch) }
+    }
 
     /** #65 "Add channel" on a tile: the guide opens, and the next channel picked for full screen joins Multi-Watch instead. */
     var pickingMulti = false
@@ -249,6 +282,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Leaves Multi-Watch without playing the stream it paused (a tile's channel goes full screen next). */
     fun leaveMulti() {
         if (stack.value.last() != Screen.MultiWatch) return
+        multiPickerOpen = false
         player.forgetResume()
         dropTiles()
         stack.value = leftMulti(stack.value)
@@ -267,8 +301,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // #140: catch-up opened from the guide carries on in the preview until something else is picked.
         val keepCatchUp = top is Screen.Player && !top.live && top.recordingId == null && stack.value.getOrNull(stack.value.size - 2) == Screen.Live
         if (top is Screen.Player && !top.live && !keepCatchUp) player.stop()
+        keptCatchUp = if (keepCatchUp) (top as Screen.Player) to player.playingUrl.value else null
         stack.value = stack.value.dropLast(1)
-        if (top == Screen.MultiWatch) { dropTiles(); player.toForeground() } // the stream it paused
+        if (top == Screen.MultiWatch) { multiPickerOpen = false; dropTiles(); player.toForeground() } // the stream it paused
         // A channel played from search: there is no preview to return to.
         if (top is Screen.Player && stack.value.last() == Screen.Search) player.stop()
         // Catch-up opened from live full screen: back to the live stream.
@@ -280,12 +315,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return true
     }
 
+    /** #231: the catch-up still playing in the guide's preview after Back, and its link. */
+    private var keptCatchUp: Pair<Screen.Player, String?>? = null
+
+    /** The kept catch-up, if the player is still on it. */
+    fun catchUpInPreview(): Boolean = keptCatchUp?.second?.let { it == player.playingUrl.value } == true
+
+    /** Back to the kept catch-up full screen (hold Back in the guide). */
+    fun reopenCatchUp() { keptCatchUp?.takeIf { catchUpInPreview() }?.let { stack.value = stack.value + it.first } }
+
     /** Set by the activity: plays the live channel again (see [back]). */
     var resumeLive: () -> Unit = {}
 
     /** A blank [name] keeps the automatic one: the URL's host. */
-    fun save(type: ProviderType, url: String, username: String, password: String, epgUrls: String, userAgent: String, editing: ProviderEntity? = null, name: String = "") {
-        val trimmed = url.trim().trimEnd('/')
+    fun save(type: ProviderType, url: String, username: String, password: String, epgUrls: String, userAgent: String, editing: ProviderEntity? = null, name: String = "", contentOff: String = "",
+             keyChecked: Boolean = false) {
+        val dispatcharr = type == ProviderType.DISPATCHARR
+        val trimmed = if (dispatcharr) org.imdtv.iptvtv.data.source.dispatcharrBase(url) else url.trim().trimEnd('/')
         if (Uri.parse(trimmed).host.isNullOrEmpty()) {
             form.value = FormState(error = str(R.string.set_b_enter_full_url))
             return
@@ -294,7 +340,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             form.value = FormState(error = str(R.string.set_b_enter_mac_pairs))
             return
         }
-        val login = username.trim().ifEmpty { null }?.let { if (type == ProviderType.STALKER) it.uppercase() else it }
+        val key = password.trim()
+        if (dispatcharr && !keyChecked && key.isNotEmpty() && key != editing?.password) {
+            // A new or changed key is tried once before saving; what was typed stays in the form if it fails.
+            viewModelScope.launch {
+                val access = org.imdtv.iptvtv.data.source.DispatcharrApi(trimmed, key, c.http, c.json).check()
+                if (access == org.imdtv.iptvtv.data.source.DispatcharrAccess.OK) save(type, url, username, key, epgUrls, userAgent, editing, name, contentOff, keyChecked = true)
+                else form.value = FormState(keyAnyway = true, error = str(when (access) {
+                    org.imdtv.iptvtv.data.source.DispatcharrAccess.KEY_REFUSED -> R.string.dis_key_refused
+                    org.imdtv.iptvtv.data.source.DispatcharrAccess.NO_RECORDINGS -> R.string.dis_no_recordings
+                    else -> R.string.dis_unreachable
+                }))
+            }
+            return
+        }
+        val login = if (dispatcharr) null else username.trim().ifEmpty { null }?.let { if (type == ProviderType.STALKER) it.uppercase() else it }
         val pass = password.ifEmpty { null }
         val agent = userAgent.trim().ifEmpty { null }
         if (editing != null) {
@@ -306,19 +366,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             username = login, password = pass,
             userAgent = agent, streamFormat = StreamFormat.TS,
             epgOverrideUrls = epgUrls.split('\n', ',', ' ').map { it.trim() }.filter { it.isNotEmpty() },
-            lastSync = null,
+            lastSync = null, contentOff = contentOff,
         )
         startImport(FormState(busy = true, load = LoadState.of(), name = entity.name, m3u = type == ProviderType.M3U)) { show ->
             var id: Long? = null
             try {
                 id = withContext(NonCancellable) { c.providerRepository.add(entity) } // cancelled inside, it would be added with no id to undo
-                val r = c.providerRepository.syncNow(id, onStage = { s -> show { it.copy(load = it.load?.after(s, System.currentTimeMillis())) } })
+                var missing: String? = null
+                val r = try { c.providerRepository.syncNow(id, onStage = { s -> show { it.copy(load = it.load?.after(s, System.currentTimeMillis())) } }) }
+                catch (e: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    // The channels are in and only movies or series failed (a huge or rate-limited portal): keep them rather than throw it all away.
+                    val channels = c.db.channelDao().count(id)
+                    if (channels == 0) throw e
+                    android.util.Log.w("AppViewModel", "Add ${type.name} playlist: only partly loaded", e)
+                    missing = str(R.string.set_b_partly_loaded, e.uiText(getApplication()) ?: e::class.simpleName ?: "")
+                    org.imdtv.iptvtv.data.repo.SyncResult(0, channels, 0, 0, 0)
+                }
                 val countries = c.db.categoryDao().countryCounts(id)
                 currentCoroutineContext().ensureActive() // cancelled at the very end: removed, not half kept
                 c.providerRepository.setActive(id)
                 hasProvider = true
                 EpgRefreshWorker.runNow(getApplication())
-                show { it.copy(busy = false, load = null, result = r, countries = countries, providerId = id) }
+                show { it.copy(busy = false, load = null, result = r, countries = countries, providerId = id, notice = missing) }
                 if (countries.size < 2) chooseCountries(null)
             } catch (e: Exception) {
                 // Cancelled or failed: don't leave a half-added provider behind; the user will retry with corrected details.
@@ -480,8 +550,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (wasActive) {
                 importRun++
                 form.value = FormState() // first-run setup must not show the last add/edit result
-                tab.value = Tab.LIVE
                 stack.value = startStack(hasProvider, settings.value, lastChannelExists = false)
+                tab.value = if (stack.value == listOf(Screen.Home)) Tab.HOME else Tab.LIVE
             }
         }
     }

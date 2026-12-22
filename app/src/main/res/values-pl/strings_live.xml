@@ -8,6 +8,7 @@
     <string name="live_err_drm">Błąd DRM (%1$s): licencja lub klucze zostały odrzucone albo to urządzenie nie obsługuje tego DRM</string>
     <string name="live_err_no_stream_link">Portal nie podał linku do strumienia</string>
     <string name="live_err_unsupported_format">Nieobsługiwany format strumienia</string>
+    <string name="live_err_no_video">Serwer nie wysłał obrazu wideo</string>
     <string name="live_exit_hint">Naciśnij %1$s, aby wyjść z aplikacji</string>
     <string name="live_from_the_guide">Z przewodnika</string>
     <string name="live_hero_aired_at">%1$s · Emisja o %2$s</string>
@@ -179,4 +180,29 @@
     <string name="tt_fastext_watch">OK Oglądaj</string>
     <string name="tt_fastext_options">Przytrzymaj OK Opcje</string>
     <string name="tt_fastext_menu">Wstecz Menu</string>
+    <string name="live_menu_sleep">Wyłącznik czasowy: %1$s</string>
+    <string name="live_sleep_title">Wyłącznik czasowy</string>
+    <string name="live_sleep_off">Wył.</string>
+    <string name="live_sleep_left">zostało %1$d min</string>
+    <string name="live_sleep_minutes">%1$d minut</string>
+    <string name="live_sleep_warning">Wyłącznik czasowy: telewizja na żywo zatrzyma się za 1 minutę</string>
+    <string name="live_menu_source">Źródło</string>
+    <string name="multi_frame_picture">Ramka: wokół obrazu</string>
+    <string name="multi_frame_tile">Ramka: wokół kafelka</string>
+    <string name="live_menu_audio_track">Dźwięk: %1$s</string>
+    <string name="live_menu_subtitle_track">Ścieżka napisów: %1$s</string>
+    <string name="live_menu_audio_title">Dźwięk</string>
+    <string name="live_menu_subtitle_title">Ścieżka napisów</string>
+    <string name="live_tab_home">Start</string>
+    <string name="osd_time_left">zostało %1$s</string>
+    <string name="osd_ends_at">Koniec o %1$s</string>
+    <string name="multi_leave_title">Opuścić Multi-Watch?</string>
+    <string name="multi_leave_close">Zamknij Multi-Watch</string>
+    <string name="multi_leave_keep">Zachowaj na później</string>
+    <string name="live_menu_series">Nagrywaj serial</string>
+    <string name="live_menu_series_title">Nagrywaj serial: %1$s</string>
+    <string name="live_menu_timed">Nagraj o ustalonej godzinie</string>
+    <string name="live_menu_timed_start">Rozpocznij nagrywanie o</string>
+    <string name="live_menu_timed_length">Od %1$s nagrywaj przez</string>
+    <string name="live_reminder_switching">Przełączy o %1$s</string>
 </resources>

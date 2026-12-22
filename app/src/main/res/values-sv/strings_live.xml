@@ -8,6 +8,7 @@
     <string name="live_err_drm">DRM-fel (%1$s): licensen eller nycklarna nekades, eller så kan den här enheten inte spela denna DRM</string>
     <string name="live_err_no_stream_link">Portalen gav ingen strömlänk</string>
     <string name="live_err_unsupported_format">Strömformatet stöds inte</string>
+    <string name="live_err_no_video">Servern skickade ingen video</string>
     <string name="live_exit_hint">Tryck på %1$s för att avsluta appen</string>
     <string name="live_from_the_guide">Från tv-guiden</string>
     <string name="live_hero_aired_at">%1$s · Sändes %2$s</string>
@@ -179,4 +180,29 @@
     <string name="tt_fastext_watch">OK Titta</string>
     <string name="tt_fastext_options">Håll OK Alternativ</string>
     <string name="tt_fastext_menu">Tillbaka Meny</string>
+    <string name="live_menu_sleep">Insomningstimer: %1$s</string>
+    <string name="live_sleep_title">Insomningstimer</string>
+    <string name="live_sleep_off">Av</string>
+    <string name="live_sleep_left">%1$d min kvar</string>
+    <string name="live_sleep_minutes">%1$d minuter</string>
+    <string name="live_sleep_warning">Insomningstimer: live-tv stoppas om 1 minut</string>
+    <string name="live_menu_source">Källa</string>
+    <string name="multi_frame_picture">Ram: runt bilden</string>
+    <string name="multi_frame_tile">Ram: runt rutan</string>
+    <string name="live_menu_audio_track">Ljud: %1$s</string>
+    <string name="live_menu_subtitle_track">Undertextspår: %1$s</string>
+    <string name="live_menu_audio_title">Ljud</string>
+    <string name="live_menu_subtitle_title">Undertextspår</string>
+    <string name="live_tab_home">Hem</string>
+    <string name="osd_time_left">%1$s kvar</string>
+    <string name="osd_ends_at">Slutar %1$s</string>
+    <string name="multi_leave_title">Lämna Multi-Watch?</string>
+    <string name="multi_leave_close">Stäng Multi-Watch</string>
+    <string name="multi_leave_keep">Spara till senare</string>
+    <string name="live_menu_series">Spela in serien</string>
+    <string name="live_menu_series_title">Spela in serien: %1$s</string>
+    <string name="live_menu_timed">Spela in en bestämd tid</string>
+    <string name="live_menu_timed_start">Börja spela in kl.</string>
+    <string name="live_menu_timed_length">Från %1$s, spela in i</string>
+    <string name="live_reminder_switching">Byter kl. %1$s</string>
 </resources>

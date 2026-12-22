@@ -42,6 +42,16 @@ internal class Connected(val share: DiskShare, private val closers: List<AutoClo
 
 /** Also used by the share as a playlist (data/source/SmbSource.kt). */
 internal fun connectShare(s: SmbSettings, server: String = s.server, shareName: String = s.share): Connected {
+    var closers: List<AutoCloseable> = emptyList()
+    val share = smbSession(s, server, keepOpen = { closers = it }) { session ->
+        session.connectShare(shareName) as? DiskShare ?: throw IOException("$shareName is not a folder share")
+    }
+    return Connected(share, closers + share)
+}
+
+/** Logs in to [server] as [s] says and runs [f]; closed after, unless [keepOpen] takes the client, connection and session. */
+internal fun <T> smbSession(s: SmbSettings, server: String, keepOpen: ((List<AutoCloseable>) -> Unit)? = null,
+                            f: (com.hierynomus.smbj.session.Session) -> T): T {
     val client = SMBClient(com.hierynomus.smbj.SmbConfig.builder().withTimeout(30, TimeUnit.SECONDS).withSoTimeout(60, TimeUnit.SECONDS).build())
     try {
         // "host:port" for a share on another port than 445 (an IPv6 address has more than one ':' and stays whole).
@@ -53,8 +63,9 @@ internal fun connectShare(s: SmbSettings, server: String = s.server, shareName: 
             AuthenticationContext(user, s.password.toCharArray(), domain)
         }
         val session = conn.authenticate(auth)
-        val share = session.connectShare(shareName) as? DiskShare ?: throw IOException("$shareName is not a folder share")
-        return Connected(share, listOf(client, conn, session, share))
+        val r = f(session)
+        if (keepOpen != null) keepOpen(listOf(client, conn, session)) else client.close()
+        return r
     } catch (e: Exception) {
         client.close()
         throw e
@@ -114,8 +125,28 @@ class SmbStore(private val s: SmbSettings) : RecordingStore {
 
     override fun delete(location: String) {
         val (server, share, path) = parseSmbLocation(location) ?: return
-        connectShare(s, server, share).use { it.share.rm(path.replace('/', '\\')) }
+        connectShare(s, server, share).use {
+            val ts = path.replace('/', '\\')
+            it.share.rm(ts)
+            runCatching { if (it.share.fileExists(infoName(ts))) it.share.rm(infoName(ts)) }
+        }
     }
+
+    override fun writeInfo(location: String, text: String) {
+        val (server, share, path) = parseSmbLocation(location) ?: return
+        connectShare(s, server, share).use { c -> c.share.create(infoName(path.replace('/', '\\'))).use { f -> f.outputStream.use { it.write(text.toByteArray()) } } }
+    }
+
+    /** The details beside the recordings [names] (.ts), by recording; one without a readable file is left out. */
+    fun readInfos(names: List<String>): Map<String, RecordingInfo> = runCatching { connectShare(s).use { c ->
+        val there = c.share.list(s.folder.trim('/', '\\').replace('/', '\\')).mapTo(HashSet()) { it.fileName }
+        names.filter { infoName(it) in there }.mapNotNull { n ->
+            runCatching {
+                c.share.openFile(pathIn(s.folder, infoName(n)), setOf(AccessMask.GENERIC_READ), null, SMB2ShareAccess.ALL, SMB2CreateDisposition.FILE_OPEN,
+                    setOf(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE)).use { f -> f.inputStream.use { it.readBytes().decodeToString() } }
+            }.getOrNull()?.let(::parseInfo)?.let { n to it }
+        }.toMap()
+    } }.getOrDefault(emptyMap())
 
     /** #155: the .ts files in the recordings folder, other boxes' included (empty when it can't be read). */
     fun listTs(): List<String> = runCatching { connectShare(s).use { c ->

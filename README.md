@@ -1,5 +1,5 @@
 <p align="center">
-<a href="https://imd-tv.com"><img src="site/img/logo.png" width="132" alt="IMD TV logo"></a>
+<a href="https://imd-tv.com"><picture><source media="(prefers-color-scheme: dark)" srcset="art/logo.svg"><img src="art/logo_on_light.svg" width="300" alt="IMD TV logo"></picture></a>
 </p>
 
 <h1 align="center">IMD TV</h1>
@@ -38,6 +38,13 @@ any box. Every screen is designed for the remote first, and it's tested on budge
 boxes. Your logins stay encrypted on your box, and nothing about what you watch leaves it.
 
 > [!IMPORTANT]
+> **New in 1.3:** a **new look** (new logo, app icon and opening animation, by Ilyas Sülen), a **new Home page and top menu**
+> for the glass themes and TV Friend, **new live, film and episode controls**, menus that **slide in from the right**,
+> a **quick guide** while you watch, **TMDB ratings**, **Trending** and an **Automatic Library** of genres for Movies & Series,
+> **series and keyword recording**, a **sleep timer**, audio and subtitle tracks, an **automatic guide**, **Dispatcharr**
+> playlists, **Japanese**, and channels that start about 1.5 seconds sooner.
+> [1.3 changes](https://github.com/majorleeevil/imd-tv/releases/tag/v1.3.0).
+>
 > **New in 1.2:** three new themes (**Celestial Q**, a Sky Q-style layout, **TV Friend** and **Teletext**) and custom
 > theme colours, **live pause to a USB drive or network share**, **watch from the start** on catch-up, Stats for geeks,
 > online subtitles, parental locks for unrated content and Settings, and a tidier Settings with sub-headings on every page.
@@ -290,11 +297,11 @@ Nine themes, all with the same fast guide:
 <td width="50%" align="center"><img src="site/img/settings/plex-link.webp" alt="Add Plex server: a code to enter at plex.tv/link, and a QR code"><br><sub>Add Plex server: a code to enter at plex.tv/link, and a QR code</sub></td>
 </tr>
 <tr>
-<td width="50%" align="center"><img src="site/img/settings/jellyfin-add.webp" alt="Add Jellyfin server: type the server address, for example http://192.168.1.10:8096"><br><sub>Add Jellyfin server: type the server address, for example http://192.168.1.10:8096</sub></td>
+<td width="50%" align="center"><img src="site/img/settings/jellyfin-add.webp" alt="Add Jellyfin server: type the server address"><br><sub>Add Jellyfin server: type the server address</sub></td>
 <td width="50%" align="center"><img src="site/img/settings/jellyfin-quickconnect.webp" alt="Add Jellyfin server: a Quick Connect code, or sign in with username and password"><br><sub>Add Jellyfin server: a Quick Connect code, or sign in with username and password</sub></td>
 </tr>
 <tr>
-<td width="50%" align="center"><img src="site/img/settings/jellyfin-libraries.webp" alt="Jellyfin: choose the libraries to load from the server"><br><sub>Jellyfin: choose the libraries to load from the server</sub></td>
+<td width="50%" align="center"><img src="site/img/settings/stremio-page.webp" alt="Settings, Stremio: add a Stremio account, or add-ons by URL"><br><sub>Settings, Stremio: add a Stremio account, or add-ons by URL</sub></td>
 <td width="50%" align="center"><img src="site/img/settings/stremio-add.webp" alt="Add Stremio account: a code to enter at link.stremio.com, and a QR code"><br><sub>Add Stremio account: a code to enter at link.stremio.com, and a QR code</sub></td>
 </tr>
 </table>
@@ -331,7 +338,7 @@ Nine themes, all with the same fast guide:
 </tr>
 <tr>
 <td width="50%" align="center"><img src="site/img/settings/categories-2.webp" alt="Settings, Categories: Category List, recently watched, A–Z, other playlists and genres"><br><sub>Settings, Categories: Category List, recently watched, A–Z, other playlists and genres</sub></td>
-<td width="50%" align="center"><img src="site/img/settings/manage-categories.webp" alt="Manage provider categories: each Live category with its channel count, a show or hide switch and hold OK to move"><br><sub>Manage provider categories: each Live category with its channel count, a show or hide switch and hold OK to move</sub></td>
+<td width="50%" align="center"><img src="site/img/settings/manage-categories.webp" alt="Manage Provider Categories: Live, Movies and Series, each opening its own list of categories"><br><sub>Manage Provider Categories: Live, Movies and Series</sub></td>
 </tr>
 </table>
 
@@ -346,12 +353,12 @@ Nine themes, all with the same fast guide:
 <td width="50%" align="center"><img src="site/img/settings/picture-1.webp" alt="Settings, Picture & Sound: Picture, Sound and Playback"><br><sub>Settings, Picture & Sound: Picture, Sound and Playback</sub></td>
 </tr>
 <tr>
-<td width="50%" align="center"><img src="site/img/settings/recording.webp" alt="Settings, Recording & Live Pause: Recording"><br><sub>Settings, Recording & Live Pause: Recording</sub></td>
-<td width="50%" align="center"><img src="site/img/settings/recording-2.webp" alt="Settings, Recording & Live Pause: Live Pause and Storage"><br><sub>Settings, Recording & Live Pause: Live Pause and Storage</sub></td>
+<td width="50%" align="center"><img src="site/img/settings/recording.webp" alt="Settings, Recording & Live Pause: Live Pause and Storage"><br><sub>Settings, Recording & Live Pause: Live Pause and Storage</sub></td>
+<td width="50%" align="center"><img src="site/img/settings/home-1.webp" alt="Settings, Home: the rows on Home and their order"><br><sub>Settings, Home: the rows on Home and their order</sub></td>
 </tr>
 <tr>
 <td width="50%" align="center"><img src="site/img/settings/recording-3.webp" alt="Settings, Recording & Live Pause: Timing"><br><sub>Settings, Recording & Live Pause: Timing</sub></td>
-<td width="50%" align="center"><img src="site/img/settings/vod-sort.webp" alt="Settings, Movies & Series: show the tabs, sort by and all as one list"><br><sub>Settings, Movies & Series: show the tabs, sort by and all as one list</sub></td>
+<td width="50%" align="center"><img src="site/img/settings/movies-series-1.webp" alt="Settings, Movies & Series: Automatic Library, auto-play next episode and TMDB ratings"><br><sub>Settings, Movies & Series: Automatic Library, auto-play and TMDB</sub></td>
 </tr>
 </table>
 
@@ -398,7 +405,7 @@ Nine themes, all with the same fast guide:
 
 <table>
 <tr>
-<td width="50%" align="center"><img src="site/img/settings/parental.webp" alt="Settings, Parental Controls: What's Locked and PIN"><br><sub>Settings, Parental Controls: What's Locked and PIN</sub></td>
+<td width="50%" align="center"><img src="site/img/settings/parental.webp" alt="Settings, Parental Controls: a PIN for rated programmes and locked categories"><br><sub>Settings, Parental Controls: What's Locked and PIN</sub></td>
 </tr>
 </table>
 
@@ -410,11 +417,11 @@ Nine themes, all with the same fast guide:
 <table>
 <tr>
 <td width="50%" align="center"><img src="site/img/settings/backup-1.webp" alt="Settings, Backup & Sync: Backup & Restore and Sync"><br><sub>Settings, Backup & Sync: Backup & Restore and Sync</sub></td>
-<td width="50%" align="center"><img src="site/img/settings/sync-1.webp" alt="Settings, Sync: this box is the master"><br><sub>Settings, Sync: this box is the master</sub></td>
+<td width="50%" align="center"><img src="site/img/settings/backup-2.webp" alt="Backup & Restore: back up now, backup folder and restore"><br><sub>Backup & Restore: back up now, backup folder and restore</sub></td>
 </tr>
 <tr>
-<td width="50%" align="center"><img src="site/img/settings/sync-2.webp" alt="Settings, Sync: the master and its followers"><br><sub>Settings, Sync: the master and its followers</sub></td>
-<td width="50%" align="center"><img src="site/img/settings/backup-3.webp" alt="Settings, Sync: this box is a follower, looking for a master on the network"><br><sub>Settings, Sync: this box is a follower, looking for a master on the network</sub></td>
+<td width="50%" align="center"><img src="site/img/settings/sync.webp" alt="Settings, Sync: role, off, master or follower"><br><sub>Settings, Sync: role, off, master or follower</sub></td>
+<td width="50%" align="center"><img src="site/img/settings/about-1.webp" alt="Settings, About: version, website, source, licence and contact"><br><sub>Settings, About: version, website, source, licence and contact</sub></td>
 </tr>
 </table>
 

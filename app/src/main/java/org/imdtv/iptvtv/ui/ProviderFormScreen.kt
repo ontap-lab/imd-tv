@@ -40,6 +40,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import org.imdtv.iptvtv.data.model.Kind
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -83,9 +86,12 @@ private fun ProviderForm(vm: AppViewModel, settingsVm: org.imdtv.iptvtv.ui.setti
     var agent by rememberSaveable { mutableStateOf(editing?.userAgent.orEmpty()) }
 
     var name by rememberSaveable { mutableStateOf(editing?.name.orEmpty()) }
+    /** Adding: the kinds not to load (as [ProviderEntity.contentOff]); later they're switches on the playlist's page. */
+    var contentOff by rememberSaveable { mutableStateOf("") }
     var sendLogs by remember { mutableStateOf(false) }
     val firstRun = editing == null && vm.stack.collectAsState().value.size == 1
     var page by rememberSaveable { mutableStateOf(if (firstRun) SetupPage.WELCOME else SetupPage.FORM) }
+    var themeDone by rememberSaveable { mutableStateOf(false) }
     // Where the form's focus starts: Save once there is something to send again or to correct, else its first row.
     var toSave by remember { mutableStateOf(false) }
     val start = remember { FocusRequester() }
@@ -98,11 +104,13 @@ private fun ProviderForm(vm: AppViewModel, settingsVm: org.imdtv.iptvtv.ui.setti
         val keep = stringResource(R.string.set_b_phone_blank_keeps)
         fun f(key: String, label: String, value: String, secret: Boolean, vararg t: ProviderType) =
             org.imdtv.iptvtv.data.support.PhoneField(key, if (secret && edit) "$label ($keep)" else label, value, secret, t.map { it.name }.toSet())
-        val x = ProviderType.XTREAM; val m = ProviderType.M3U; val st = ProviderType.STALKER
+        val x = ProviderType.XTREAM; val m = ProviderType.M3U; val st = ProviderType.STALKER; val d = ProviderType.DISPATCHARR
         val fields = listOf(
             f("xurl", stringResource(R.string.set_b_server_url), url.takeIf { type == x }.orEmpty(), false, x),
             f("murl", stringResource(R.string.set_b_playlist_url), url.takeIf { type == m }.orEmpty(), edit, m), // an M3U address often holds the login
             f("surl", stringResource(R.string.set_b_portal_url), url.takeIf { type == st }.orEmpty(), false, st),
+            f("durl", stringResource(R.string.set_b_server_url), url.takeIf { type == d }.orEmpty(), false, d),
+            f("dkey", stringResource(R.string.dis_api_key), "", true, d),
             f("user", stringResource(R.string.set_b_username), user.takeIf { type == x }.orEmpty(), false, x),
             f("pass", stringResource(R.string.set_b_password), "", true, x),
             f("mac", stringResource(R.string.set_b_mac_form), "", true, st),
@@ -125,6 +133,7 @@ private fun ProviderForm(vm: AppViewModel, settingsVm: org.imdtv.iptvtv.ui.setti
                 when (type) {
                     ProviderType.XTREAM -> { url = get("xurl"); user = get("user"); pass = secret("pass", pass) }
                     ProviderType.M3U -> { url = secret("murl", url); epg = get("epg") }
+                    ProviderType.DISPATCHARR -> { url = get("durl"); pass = secret("dkey", pass) }
                     ProviderType.PLEX, ProviderType.JELLYFIN, ProviderType.STREMIO, ProviderType.EMBY, ProviderType.SMB -> Unit // added under Media servers, never by this form
                     ProviderType.STALKER -> { url = get("surl"); user = secret("mac", user); pass = secret("serial", pass)
                         deviceId = secret("deviceId", deviceId); deviceId2 = secret("deviceId2", deviceId2); model = get("model") }
@@ -144,6 +153,11 @@ private fun ProviderForm(vm: AppViewModel, settingsVm: org.imdtv.iptvtv.ui.setti
             return
         }
         state.countries != null -> { CountriesScreen(state, vm::chooseCountries); return }
+        // First run, before favourites (or the summary when there are none): pick a theme.
+        firstRun && state.job == FormJob.ADD && !themeDone && (state.popular != null || state.result != null) -> {
+            ThemePickScreen(settingsVm.settings.collectAsState().value.theme, onPick = { t -> settingsVm.update { it.withTheme(t) } }, onDone = { themeDone = true })
+            return
+        }
         state.popular != null -> { FavouritesScreen(state, vm::pickFavourites); return }
         state.result != null -> {
             if (state.job == FormJob.RESTORE) LaunchedEffect(Unit) { settingsVm.cancelRestore() } // its logins are done with
@@ -180,7 +194,7 @@ private fun ProviderForm(vm: AppViewModel, settingsVm: org.imdtv.iptvtv.ui.setti
                         }
                     }
                 }
-                FormField(stringResource(when (type) { ProviderType.XTREAM -> R.string.set_b_server_url; ProviderType.M3U -> R.string.set_b_playlist_url; ProviderType.PLEX, ProviderType.JELLYFIN, ProviderType.STREMIO, ProviderType.EMBY, ProviderType.SMB -> R.string.set_b_server_url; ProviderType.STALKER -> R.string.set_b_portal_url }),
+                FormField(stringResource(when (type) { ProviderType.XTREAM, ProviderType.DISPATCHARR -> R.string.set_b_server_url; ProviderType.M3U -> R.string.set_b_playlist_url; ProviderType.PLEX, ProviderType.JELLYFIN, ProviderType.STREMIO, ProviderType.EMBY, ProviderType.SMB -> R.string.set_b_server_url; ProviderType.STALKER -> R.string.set_b_portal_url }),
                     url, KeyboardType.Uri, modifier = if (editing != null) Modifier.focusRequester(start) else Modifier) { url = it }
                 if (type == ProviderType.STALKER) {
                     FormField(stringResource(R.string.set_b_mac_form), user, KeyboardType.Password) { user = it }
@@ -192,21 +206,29 @@ private fun ProviderForm(vm: AppViewModel, settingsVm: org.imdtv.iptvtv.ui.setti
                     // The password keyboard has the number row many providers' usernames need.
                     FormField(stringResource(R.string.set_b_username), user, KeyboardType.Password) { user = it }
                     FormField(stringResource(R.string.set_b_password), pass, KeyboardType.Password, secret = true) { pass = it }
+                } else if (type == ProviderType.DISPATCHARR) {
+                    FormField(stringResource(R.string.dis_api_key), pass, KeyboardType.Password, secret = true) { pass = it }
+                    Text(stringResource(R.string.dis_key_hint), color = LocalTheme.current.colors.muted, fontSize = 13.sp, modifier = Modifier.padding(start = 170.dp))
                 } else if (editing == null) {
                     FormField(stringResource(R.string.set_b_epg_urls), epg, KeyboardType.Uri) { epg = it }
                 }
                 FormField(stringResource(R.string.set_b_user_agent), agent) { agent = it }
                 org.imdtv.iptvtv.ui.settings.EditRow(stringResource(R.string.set_b_name_optional), stringResource(R.string.set_b_name_expl),
                     // Down goes to Save: the nearest-below search picked "Refresh guide now".
-                    modifier = Modifier.focusProperties { down = save },
+                    modifier = if (editing == null) Modifier else Modifier.focusProperties { down = save },
                     value = name.ifBlank { stringResource(R.string.set_b_automatic) }, initial = name, saveLabel = stringResource(R.string.set_b_confirm)) { name = it } // "Save" here read as the form's Save (user, 2026-11-15)
+                if (editing == null) ContentRow(contentOff, save) { contentOff = it }
                 FormButton(stringResource(R.string.set_b_save), Modifier.fillMaxWidth().focusRequester(save)) {
                     val secret = if (type == ProviderType.STALKER) org.imdtv.iptvtv.data.source.StalkerLogin(user, pass, deviceId, deviceId2, model).packed().orEmpty() else pass
-                    vm.save(type, url, user, secret, epg, agent, editing, name)
+                    vm.save(type, url, user, secret, epg, agent, editing, name, contentOff)
                 }
                 // Below Save, not above it: a line above pushed Save off the bottom of the Stalker form.
                 state.error?.let {
-                    Text(it, color = Color(0xFFFF8A80), fontSize = 13.sp, maxLines = 3)
+                    Text(it, color = Color(0xFFFF8A80), fontSize = 13.sp, maxLines = 5)
+                    // Saved without the new key: the playlist works, its recordings stay on this box.
+                    if (state.keyAnyway) FormButton(stringResource(R.string.dis_save_anyway), Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                        vm.save(type, url, user, editing?.password.orEmpty(), epg, agent, editing, name, contentOff, keyChecked = true)
+                    }
                     FormButton(stringResource(R.string.set_b_send_logs), Modifier.fillMaxWidth().padding(top = 4.dp)) { sendLogs = true }
                 }
             }
@@ -216,6 +238,28 @@ private fun ProviderForm(vm: AppViewModel, settingsVm: org.imdtv.iptvtv.ui.setti
             }
         }
     }
+}
+
+/** What to load from the new playlist: Live TV, Movies, Series. The last one on stays on. */
+@Composable
+private fun ContentRow(off: String, save: FocusRequester, onChange: (String) -> Unit) = Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+    Text(stringResource(R.string.set_b_content_load), color = LocalTheme.current.colors.muted, fontSize = 14.sp, modifier = Modifier.width(170.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        listOf(Kind.LIVE to R.string.set_a_kind_live, Kind.MOVIE to R.string.set_a_kind_movies, Kind.SERIES to R.string.set_a_kind_series).forEach { (k, label) ->
+            val on = k.name !in off.split(',')
+            org.imdtv.iptvtv.ui.FocusBox({ onChange(toggleKind(off, k)) }, Modifier.focusProperties { down = save }.semantics { selected = on }) { f ->
+                Text((if (on) "✓ " else "") + stringResource(label), fontSize = 14.sp, color = if (f) Color.Black else if (on) Color.White else LocalTheme.current.colors.muted,
+                    modifier = Modifier.background(if (f) Color.White else if (on) Color(0x33FFFFFF) else Color(0x14FFFFFF), RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 8.dp))
+            }
+        }
+    }
+}
+
+/** [off] (as [ProviderEntity.contentOff]) with [k] switched; unchanged when that would leave nothing to load. */
+internal fun toggleKind(off: String, k: Kind): String {
+    val set = off.split(',').filter { it.isNotEmpty() }.toSet()
+    val next = if (k.name in set) set - k.name else set + k.name
+    return if (next.size == Kind.entries.size) off else next.joinToString(",")
 }
 
 /** A [Field] with its label on the left, so the form fits one screen. */
@@ -289,4 +333,4 @@ private fun typeName(t: ProviderType) = if (t == ProviderType.M3U) t.name else t
 private enum class SetupPage { WELCOME, FORM, RESTORE, FOLLOWER }
 
 /** The types this form adds (Plex and Jellyfin are added under Settings › Media servers). */
-private val FORM_TYPES = listOf(ProviderType.XTREAM, ProviderType.M3U, ProviderType.STALKER)
+private val FORM_TYPES = listOf(ProviderType.XTREAM, ProviderType.M3U, ProviderType.DISPATCHARR, ProviderType.STALKER)

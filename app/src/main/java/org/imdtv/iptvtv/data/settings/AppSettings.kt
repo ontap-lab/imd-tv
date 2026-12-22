@@ -15,6 +15,8 @@ enum class ThemeId(val label: String, @StringRes val labelRes: Int) {
     ;
     // shortcut: the 1.2 themes, hard-coded; empty it (or swap in the next release's) when they're no longer new.
     val isNew get() = this == TV_FRIEND || this == TELETEXT || this == CELESTIAL_Q
+    /** Has a Home page, and opens on it. */
+    val hasHome get() = this == CELESTIAL_GLASS || this == LIQUID_GLASS || this == TV_FRIEND
 }
 
 /** A stored theme name this build doesn't know (old SKY_GLASS/MIDNIGHT…, or a newer build's theme) reads as the default. */
@@ -92,6 +94,9 @@ enum class VideoAspect(val label: String, @StringRes val labelRes: Int) {
 }
 
 /** How a merged channel picks which of its sources to play. */
+/** How hard background updates (guide downloads and matching) may work: Low leaves the box to playback. */
+enum class UpdateSpeed(@StringRes val labelRes: Int) { LOW(R.string.set_a_update_speed_low), HIGH(R.string.set_a_update_speed_high) }
+
 enum class MergeBy(@StringRes val labelRes: Int) { RESOLUTION(R.string.set_a_merge_by_resolution), LATENCY(R.string.set_a_merge_by_latency) }
 
 enum class HeaderSize(val label: String, @StringRes val labelRes: Int) {
@@ -109,7 +114,31 @@ enum class EpgTextSize(@StringRes val labelRes: Int, val scale: Float) {
 }
 
 /** Channel logo in the guide header and the info overlay (Appearance › Live TV, #80). */
+/** The guide's channel column (#223): Medium is the theme's own width; X-Large is the old Wide Channel Names (#20). */
+enum class ChannelWidth(@StringRes val labelRes: Int, val scale: Float) { SMALL(R.string.set_a_size_small, .8f), MEDIUM(R.string.set_a_size_medium, 1f), LARGE(R.string.set_a_size_large, 1.5f), XLARGE(R.string.set_a_size_xlarge, 2f) }
 enum class LogoSize(@StringRes val labelRes: Int, val scale: Float) { MEDIUM(R.string.set_a_size_medium, 1f), LARGE(R.string.set_a_size_large, 1.35f), XLARGE(R.string.set_a_size_xlarge, 1.8f) }
+
+/** Glass themes' top menu (1.3): how each tab is drawn, and how much the picture behind the bar is dimmed. */
+enum class TopMenuStyle(@StringRes val labelRes: Int) { ICON_NAME(R.string.set_a_top_style_icon_name), NAME(R.string.set_a_top_style_name), ICON(R.string.set_a_top_style_icon) }
+/** Home's rows, in their order on the page: key and title. */
+val HOME_ROWS = listOf("movies" to R.string.home_row_movies, "series" to R.string.home_row_series, "favourites" to R.string.home_row_favourites,
+    "soon" to R.string.home_row_soon, "tonight" to R.string.home_row_tonight,
+    "sport" to R.string.home_row_sport, "recent" to R.string.home_row_recent, "multiview" to R.string.home_row_multiview)
+
+/** Home's content rows top to bottom: the saved order ([AppSettings.homeOrder]), unknown keys dropped and any missing row added at the end. */
+fun homeRowOrder(saved: List<String>): List<String> {
+    val all = listOf("sport", "favourites", "soon", "tonight", "recent", "movies", "series") // the default: sport first, then favourites and recently watched
+    return saved.filter { it in all }.distinct() + all.filter { it !in saved }
+}
+
+/** [key] moved to [to], swapping with the row that was there. */
+fun moveHomeRow(saved: List<String>, key: String, to: Int): List<String> {
+    val order = homeRowOrder(saved).toMutableList()
+    val i = order.indexOf(key)
+    if (i >= 0 && to in order.indices) { order[i] = order[to]; order[to] = key }
+    return order
+}
+enum class TopMenuDim(@StringRes val labelRes: Int) { LIGHT(R.string.set_a_top_dim_light), STRONG(R.string.set_a_top_dim_strong) }
 
 /** Settings › Channels › Channel display: what the TV guide's channel column shows. */
 enum class GuideChannelDisplay(@StringRes val labelRes: Int) { NAME(R.string.set_a_guide_display_name), LOGO(R.string.set_a_guide_display_logo), BOTH(R.string.set_a_guide_display_both) }
@@ -185,6 +214,8 @@ data class AppSettings(
     val hideHeaderChannels: Boolean = false,
     /** Channel names lose superscript / circled letters and symbols (ᴿᴬᵂ, ⓋⒾⓅ, ◉). */
     val removeNameSymbols: Boolean = false,
+    /** #216: channel names in all capitals shown capitalised ("Sky Movies Action"); initials stay. */
+    val capitaliseNames: Boolean = false,
     val themeColour: ThemeColour = ThemeColour.DEFAULT,
     /** Celestial Glass / Liquid Glass: near-black versions of the theme colour. */
     val themeDark: Boolean = false,
@@ -195,6 +226,14 @@ data class AppSettings(
     val showPing: Boolean = false,
     /** #164: the LIVE tag over the guide preview. */
     val showLiveBadge: Boolean = true,
+    /** #178: the Catch-up entry in the live category list (catch-up from the guide still works). */
+    val showCatchUpCategory: Boolean = true,
+    /** #188: the hold-key hint texts in the guides and category lists. */
+    val showNavHints: Boolean = true,
+    /** #203: the channel count beside each category name. */
+    val showCategoryCounts: Boolean = true,
+    /** #204: the recent-channel cards (and the line before them) in the full-screen info bar. */
+    val showOverlayRecents: Boolean = true,
     /** The "Recently watched" category in the TV guide. */
     val showRecent: Boolean = true,
     /** Holding Up/Down in a category rail jumps to the top/bottom or the next playlist (#35); off = it scrolls row by row. */
@@ -203,10 +242,16 @@ data class AppSettings(
     val railHoldSides: Boolean = false,
     /** #124: the rail also shows genres (Sports, News, Kids…) gathering the playlist categories named for them. */
     val genreGroups: Boolean = false,
+    /** The automatic guide: every channel sorted into genres by its name and guide, above the playlist's own categories. */
+    val autoGuide: Boolean = false,
+    /** Only this country's channels in it (as detectCountry); "" = all. */
+    val autoGuideCountry: String = "",
     /** #133: OnlineSubs name: where movies and series look for subtitles online. */
     val onlineSubs: String = "OFF",
     /** #132: your categories from every playlist in use show in every playlist's guide (they can hold channels from several playlists). */
     val globalGroups: Boolean = false,
+    /** #190: Favourites show only the playlist in use's own; off = every playlist in use's. */
+    val favouritesPerPlaylist: Boolean = false,
     /** #92: Theme colour › Custom: "accent,background,text,accentText" as RRGGBB hex, each may be empty (= the theme's own). */
     val customColours: String = "",
     /** #118: the other playlists' sections in the live category list; off = only this playlist, and its header row picks another. */
@@ -222,7 +267,7 @@ data class AppSettings(
     /** Channel names and programme titles may wrap onto 2 lines in the guide grid. */
     val multiLineGuide: Boolean = false,
     /** Twice the guide's channel column, and the channel name beside the header logo (#20). */
-    val wideGuideNames: Boolean = false,
+    val channelWidth: ChannelWidth = ChannelWidth.MEDIUM,
     /** #57: ▶ before the playing channel's name in the guide. */
     val markPlaying: Boolean = false,
     /** #105 / #106: the playlist's name in the player overlay / the guide's header (off by default). */
@@ -242,6 +287,8 @@ data class AppSettings(
     val shiftTo: org.imdtv.iptvtv.recording.RecStorage = org.imdtv.iptvtv.recording.RecStorage.INTERNAL,
     /** Multi-Watch as picture in picture (#81); off = tiles. */
     val multiPip: Boolean = false,
+    /** #210: Multi-Watch tiles framed thinly around the picture; off = the bold frame round the whole tile. */
+    val multiFrame: Boolean = false,
     /** Movies and series open in another video player app (#77). */
     val externalPlayer: Boolean = false,
     /** Movies and series start with subtitles in [subtitleLanguage] when the file has that language. */
@@ -251,6 +298,8 @@ data class AppSettings(
     /** Folder backups are saved to (absolute path; needs all files access). Null = Downloads. Not backed up: per box. */
     val backupFolder: String? = null,
     val recordingOn: Boolean = false,
+    /** #254: Record / Stop recording in the live player; off hides them only (recording and catch-up downloads stay). */
+    val recordButtons: Boolean = true,
     val recordTo: org.imdtv.iptvtv.recording.RecStorage = org.imdtv.iptvtv.recording.RecStorage.INTERNAL,
     /** The chosen USB drive's recordings folder; null = the first drive found. Not backed up: per box. */
     val recordUsbPath: String? = null,
@@ -265,6 +314,9 @@ data class AppSettings(
     val smbPassword: String = "",
     /** #133: the user's OpenSubtitles/SubDL API key. Encrypted, not backed up (like smbPassword). */
     val onlineSubsKey: String = "",
+    /** Add-ons › TMDB: scores on the movie/series page, with the user's own key (encrypted, not backed up). */
+    val tmdbOn: Boolean = false,
+    val tmdbKey: String = "",
     /** Live full screen: Left/Right zaps (Left = previous) instead of Up/Down. */
     val zapLeftRight: Boolean = false,
     /** Arrow actions full screen (#21), as [encodeDpadKeys] writes them; "" = every arrow DEFAULT. */
@@ -275,6 +327,8 @@ data class AppSettings(
     val backToCategories: Boolean = false,
     /** Holding Back in the live TV guide does what a tap doesn't (full screen or the menu). */
     val holdBackOther: Boolean = true,
+    /** #180: holding Back anywhere outside the guide and full screen opens the playing channel full screen. */
+    val holdBackToPlaying: Boolean = false,
     /** Minutes without a key press in the live TV guide before the playing channel goes full screen; 0 = never. */
     val guideTimeoutMin: Int = 0,
     /** Seconds a long programme description waits at each end before it scrolls. */
@@ -316,6 +370,19 @@ data class AppSettings(
     val themeLooks: Map<String, String> = emptyMap(),
     /** Open-source guide files (URLs) turned off in EPG sources: kept in the list, never imported or matched. */
     val guidesOff: Set<String> = emptySet(),
+    /** Glass themes' top menu: tab order and hidden tabs by [org.imdtv.iptvtv.ui.Tab] name, custom names by tab name (empty = defaults). */
+    val topMenuOrder: List<String> = emptyList(),
+    val topMenuNames: Map<String, String> = emptyMap(),
+    val topMenuHidden: Set<String> = emptySet(),
+    val topMenuStyle: TopMenuStyle = TopMenuStyle.ICON_NAME,
+    val topMenuDim: TopMenuDim = TopMenuDim.LIGHT,
+    val topMenuOpenOnHighlight: Boolean = false,
+    /** Glass themes' Home: rows switched off, by [HOME_ROWS] key. */
+    val homeHidden: Set<String> = emptySet(),
+    /** User, 21 Dec: Settings › Home › Home Page off = no Home tab, the app opens on Live. */
+    val homeOn: Boolean = true,
+    /** Glass themes' Home: its rows' order by [HOME_ROWS] key; empty = [homeRowOrder]'s default. */
+    val homeOrder: List<String> = emptyList(),
     /** New themes ([ThemeId.isNew]) highlighted once in the theme list: their NEW! badge is gone. By name. */
     val seenThemes: Set<String> = emptySet(),
     /** Settings › Playlists & servers › Update playlists every: each playlist is synced again once this old. */
@@ -342,6 +409,16 @@ data class AppSettings(
     val vodTabs: Boolean = true,
     /** #134: Movies and Series' All is one poster grid of every shown category, in [vodSort] order, instead of a row per category. */
     val vodAllOneList: Boolean = false,
+    /** #176: playlist ids in the user's order (Move up/down), comma-separated; the rest follow by name. Per box: not backed up (ids differ). */
+    val playlistOrder: String = "",
+    /** #201: a Recently added category (newest first, by the playlist's added date) after Continue watching. */
+    val vodRecentlyAdded: Boolean = false,
+    /** Movies & Series: this week's trending titles on TMDB that the playlists have (needs a TMDB key). */
+    val vodTrending: Boolean = true,
+    /** Movies & Series: genre categories filled from TMDB (needs a TMDB key). */
+    val vodAutoLibrary: Boolean = false,
+    /** The automatic library's genres gather titles from every playlist in use; off = the active playlist only. */
+    val vodAutoLibraryAll: Boolean = true,
     /** Sport keys (data.sports.Sport.key) Change sport cycles through. */
     val sports: Set<String> = org.imdtv.iptvtv.data.sports.Sport.entries.map { it.key }.toSet(),
     /** The sport SportsHub shows. */
@@ -360,9 +437,24 @@ data class AppSettings(
     val channelAudioDelays: String = "",
     /** #53 Buffer before playing, seconds; 0 = default. */
     val bufferSeconds: Int = 0,
+    /** #202: Right/Left (live pause bar) and FF/RW (movies, series) step, seconds; 0 = that place's own default. */
+    val skipForwardS: Int = 0,
+    val skipBackS: Int = 0,
+    /** #202: FF/RW in live pause step by those amounts instead of scanning. */
+    val mediaKeysSkip: Boolean = false,
     /** The custom category or Favourites [lastLiveChannelId] was played from (#63); null = its own category. */
     val lastLiveEntryKey: String? = null,
+    /** Background updates' share of the box (user, 18 Dec): Low as before; High finishes sooner but playback may stutter. */
+    val updateSpeed: UpdateSpeed = UpdateSpeed.LOW,
+    /** #230: Left in the guide always opens the categories; holding it goes back in time on a catch-up channel. */
+    val leftHoldCatchUp: Boolean = false,
+    /** Guide: a fresh Up on the first channel goes to the last, Down on the last to the first. Off: Up there still reaches the top menu. */
+    val wrapChannelList: Boolean = false,
+    /** A reminder nobody answered switches to its channel when the programme starts. */
+    val reminderSwitch: Boolean = false,
 ) {
+    /** The theme has a Home page and it's on. */
+    val homePage get() = theme.hasHome && homeOn
     /** The per-theme appearance: colour, mode, guide rows, header size, preview fade. */
     fun look() = listOf(themeColour.name, themeDark, guideRows, headerSize.name, previewFade).joinToString(";")
 
@@ -392,8 +484,9 @@ data class AppSettings(
     /** Appearance › Reset: every Appearance setting (all themes' looks too) back to its default. */
     fun resetAppearance() = AppSettings().let { d ->
         copy(theme = d.theme, themeColour = d.themeColour, themeDark = d.themeDark, guideRows = d.guideRows, headerSize = d.headerSize,
-            previewFade = d.previewFade, themeLooks = emptyMap(), multiLineGuide = d.multiLineGuide, wideGuideNames = d.wideGuideNames, markPlaying = d.markPlaying, playlistInPlayer = d.playlistInPlayer, playlistInGuide = d.playlistInGuide, railDocked = d.railDocked, autoHideMenu = d.autoHideMenu, showDateTime = d.showDateTime,
-            showDate = d.showDate, clock24h = d.clock24h, playerClock = d.playerClock, epgTextSize = d.epgTextSize, logoSize = d.logoSize, customColours = d.customColours, clock12Colon = d.clock12Colon, dateFormat = d.dateFormat)
+            previewFade = d.previewFade, themeLooks = emptyMap(), multiLineGuide = d.multiLineGuide, channelWidth = d.channelWidth, markPlaying = d.markPlaying, playlistInPlayer = d.playlistInPlayer, playlistInGuide = d.playlistInGuide, railDocked = d.railDocked, autoHideMenu = d.autoHideMenu, showDateTime = d.showDateTime,
+            showDate = d.showDate, clock24h = d.clock24h, playerClock = d.playerClock, epgTextSize = d.epgTextSize, logoSize = d.logoSize, customColours = d.customColours, clock12Colon = d.clock12Colon, dateFormat = d.dateFormat,
+            topMenuOrder = d.topMenuOrder, topMenuNames = d.topMenuNames, topMenuHidden = d.topMenuHidden, topMenuStyle = d.topMenuStyle, topMenuDim = d.topMenuDim, topMenuOpenOnHighlight = d.topMenuOpenOnHighlight, homeHidden = d.homeHidden, homeOrder = d.homeOrder)
     }
 
     fun clamped() = copy(

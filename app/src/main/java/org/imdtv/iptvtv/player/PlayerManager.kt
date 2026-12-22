@@ -50,8 +50,12 @@ import kotlinx.coroutines.flow.StateFlow
 internal fun delayedPositionUs(positionUs: Long, delayMs: Int): Long =
     if (positionUs == androidx.media3.exoplayer.audio.AudioSink.CURRENT_POSITION_NOT_SET) positionUs else positionUs + delayMs * 1000L
 
-/** #53 Buffer before playing, in seconds: (start, after a stall) in ms; null (0) = Media3's defaults, as before. */
-internal fun bufferMs(seconds: Int): Pair<Int, Int>? = if (seconds <= 0) null else
+/**
+ * #53 Buffer before playing, in seconds: (start, after a stall) in ms. Default (0): 1 s before the first picture, as newer
+ * Media3 has it (its old 2.5 s made every zap and guide preview wait about a second more), and 2 s after a stall: live TV takes
+ * as long as that to send it, and full screen's fresh decoder (#169) counts as a stall, so the old 5 s kept the picture still.
+ */
+internal fun bufferMs(seconds: Int): Pair<Int, Int> = if (seconds <= 0) 1000 to 2000 else
     maxOf(seconds * 1000, androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS) to
         maxOf(seconds * 1000, androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS)
 
@@ -117,7 +121,7 @@ class PlayerManager(private val context: Context) {
             else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON,
         ),
     ).apply {
-        bufferMs(bufferS)?.let { (start, stall) ->
+        bufferMs(bufferS).let { (start, stall) ->
             setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(
                 maxOf(androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_MIN_BUFFER_MS, start), maxOf(androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_MAX_BUFFER_MS, start), start, stall).build())
         }
@@ -133,15 +137,23 @@ class PlayerManager(private val context: Context) {
         if (u != null) { this.url = null; reload(u, userAgent, login, vod, drm, null) } else applyDecoder()
     }
 
+    /** Media3 1.5's subtitle renderer never forgets a network error, and from then on can keep the player buffering for good,
+     *  on every channel: after an error or a stall with subtitles on, the next stream or live retry gets a new player.
+     *  shortcut: a film's own retries keep the old one (it would lose its place), drop all this once Media3 clears TextRenderer.streamError. */
+    private var stale = false
+    private fun markStale() { stale = C.TRACK_TYPE_TEXT !in player.trackSelectionParameters.disabledTrackTypes }
+
     /** Swaps in a player built for [wantedDecoder], keeping the listener and the attached view. */
     private fun applyDecoder() {
-        if (wantedDecoder == audioDecoder && wantedBufferSeconds == bufferSeconds) return
+        if (!stale && wantedDecoder == audioDecoder && wantedBufferSeconds == bufferSeconds) return
+        stale = false
         val old = player
         old.removeListener(listener)
-        player = build(wantedDecoder, wantedBufferSeconds).also { it.addListener(listener); it.addAnalyticsListener(diagnostics); it.setVideoFrameMetadataListener(fpsMeter); applySubtitles(it) }
+        player = build(wantedDecoder, wantedBufferSeconds).also { it.addListener(listener); it.addAnalyticsListener(diagnostics); it.setVideoFrameMetadataListener(fpsMeter)
+            it.trackSelectionParameters = old.trackSelectionParameters; it.volume = old.volume; it.playWhenReady = old.playWhenReady }
         audioDecoder = wantedDecoder
         bufferSeconds = wantedBufferSeconds
-        view?.let { PlayerView.switchTargetView(player, null, it) }
+        view?.let { show(null, it) }
         old.release()
         Log.i(TAG, "audio decoder $audioDecoder, buffer ${bufferSeconds}s")
     }
@@ -167,8 +179,9 @@ class PlayerManager(private val context: Context) {
     /** The stream loaded now is a movie/episode (else live). */
     private var vod = false
 
-    private val _errors = MutableSharedFlow<PlaybackException>(extraBufferCapacity = 1)
-    val errors: SharedFlow<PlaybackException> = _errors
+    private val _errors = MutableSharedFlow<PlaybackException?>(extraBufferCapacity = 8)
+    /** Errors to show; null = it plays (again), so a shown error goes. */
+    val errors: SharedFlow<PlaybackException?> = _errors
 
     private val handler = Handler(Looper.getMainLooper())
     private var url: String? = null
@@ -208,7 +221,7 @@ class PlayerManager(private val context: Context) {
     private var userAgent: String? = null
     private var retries = 0
     // A portal link is usually good for one connection: a retry asks the portal again.
-    private val retry = Runnable { if (shift != null || url?.let(::isStalkerLink) == true) start() else player.prepare() } // preparing again would replay the buffer
+    private val retry = Runnable { if (stale && !vod || shift != null || url?.let(::isStalkerLink) == true) start() else player.prepare() } // preparing again would replay the buffer
 
     /** Turns a saved `stalker://` link into a playable one (set by the app container); may throw with a message for the user. */
     var resolveLink: suspend (String) -> String = { it }
@@ -223,22 +236,20 @@ class PlayerManager(private val context: Context) {
     private val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 Log.i(TAG, "state ${arrayOf("?", "IDLE", "BUFFERING", "READY", "ENDED")[state]} ${tail(url)}")
-                if (state == Player.STATE_READY) retries = 0
+                if (state == Player.STATE_READY) {
+                    retries = 0; waiting = false; _errors.tryEmit(null); hlsPlayed = hlsForm != HlsForm.NONE
+                    if (!vod && startedAt > 0 && android.os.SystemClock.elapsedRealtime() - startedAt < QUICK_MS) quickHost = host(url)
+                    startedAt = 0
+                }
                 _buffering.value = state == Player.STATE_BUFFERING
+                holdGuide(state == Player.STATE_BUFFERING || state == Player.STATE_READY)
                 if (state == Player.STATE_ENDED && vod) url?.let { _ended.tryEmit(it) }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) = onPlayingChanged(isPlaying)
 
             override fun onTracksChanged(tracks: Tracks) {
-                readFormats()
-                // #100 Rich: an HDHomeRun channel through Dispatcharr started with sound only. Media3 reads a TS stream's
-                // programme table once, and the tuner's first one listed no video; reconnecting once gets the full one.
-                if (!vod && !audioOnlyRetried && audioOnly(tracks)) {
-                    audioOnlyRetried = true
-                    Log.w(TAG, "audio but no video track, reconnecting once ${tail(url)}")
-                    handler.post { start() }
-                }
+                readFormats() // Rich (Dispatcharr): a TS stream starting with a sound-only table is handled in VideoPmtWait
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -254,19 +265,49 @@ class PlayerManager(private val context: Context) {
             }
         }
     private var attachedAt = 0L
-    private var audioOnlyRetried = false
 
     @androidx.annotation.VisibleForTesting
     internal fun streamError(error: PlaybackException) {
+        markStale()
         Log.w(TAG, "error ${error.errorCodeName} ${tail(url)} (retry ${minOf(retries + 1, MAX_RETRIES)}/$MAX_RETRIES)", error)
         fallback?.let { f -> fallback = null; Log.i(TAG, "trying the other link form"); return play(f, userAgent, login, vod, drm, guarded = false) }
-        if (!scheduleRetry()) _errors.tryEmit(error)
+        // A .ts address that sends text instead of video: a playlist plays as HLS, else the link's .m3u8 form is tried, once.
+        val causes = generateSequence<Throwable>(error) { it.cause }
+        if (hlsForm != HlsForm.NONE && !hlsPlayed) { hlsForm = HlsForm.NONE; return start() } // no better: the first address's own answer is what's reported
+        causes.filterIsInstance<NotTsException>().firstOrNull()?.takeIf { !hlsTried }?.let { e ->
+            hlsTried = true
+            hlsForm = if (e.isPlaylist) HlsForm.SAME_LINK else if (url?.let { isStalkerLink(it) } == false) HlsForm.M3U8_LINK else HlsForm.NONE
+            if (hlsForm != HlsForm.NONE) { Log.i(TAG, "trying HLS ($hlsForm)"); return start() }
+        }
+        if (waiting) { if (waitForConnection(error)) return; waiting = false } // connected again but refused: the usual retries
+        // #234: a dead source won't come back on a retry; a merged channel moves on at once.
+        if (causes.any { it is RepeatingStreamException } && giveUp?.invoke() == true) { retries = 0; return }
+        if (!scheduleRetry() && giveUp?.invoke() != true && !waitForConnection(error)) _errors.tryEmit(error)
     }
+
+    /** How a .ts link whose server sends no TS is played instead. */
+    private enum class HlsForm { NONE, SAME_LINK, M3U8_LINK }
+    private var hlsForm = HlsForm.NONE
+    private var hlsTried = false
+    private var hlsPlayed = false
+
+    /** Asked when the retries are used up; true = handled (another source plays), so no error is shown. */
+    var giveUp: (() -> Boolean)? = null
 
     /** Queues the next retry (1s, 2s, 4s); false once they are used up. */
     private fun scheduleRetry(): Boolean {
         if (retries >= MAX_RETRIES) { retries = 0; return false }
         handler.postDelayed(retry, 1000L shl retries++)
+        return true
+    }
+
+    /** The retries ran out with no connection to the server: its error shows, and the channel is tried again until it plays or is left. */
+    private var waiting = false
+    private fun waitForConnection(error: PlaybackException): Boolean {
+        if (vod || generateSequence<Throwable>(error) { it.cause }.none { it is java.net.UnknownHostException || it is java.net.ConnectException ||
+                it is java.net.NoRouteToHostException || it is java.net.SocketTimeoutException }) return false
+        if (!waiting) { waiting = true; Log.i(TAG, "no connection, trying again every ${WAIT_MS / 1000} s ${tail(url)}"); _errors.tryEmit(error) }
+        handler.postDelayed(retry, WAIT_MS)
         return true
     }
 
@@ -305,7 +346,7 @@ class PlayerManager(private val context: Context) {
         fun mbit(bps: Long) = "%.1f Mbit/s".format(java.util.Locale.ROOT, bps / 1_000_000.0)
         return listOfNotNull(
             v?.let { "Video ${it.width}x${it.height} ${mime(it)}" + (it.frameRate.takeIf { r -> r > 0 } ?: measuredFps)?.let { r -> " %.2f fps".format(java.util.Locale.ROOT, r) }.orEmpty() },
-            v?.bitrate?.takeIf { it > 0 }?.let { "Video bitrate ${mbit(it.toLong())}" },
+            v?.bitrate?.takeIf { it > 0 }?.let { "Video bitrate ${mbit(it.toLong())}" } ?: v?.let { measuredRate()?.takeIf { it > 0 }?.let { "Stream bitrate ${mbit(it)} (measured)" } },
             videoDecoderName?.takeIf { v != null }?.let { "Video decoder $it" },
             p.videoDecoderCounters?.takeIf { v != null }?.let { "Frames shown ${it.renderedOutputBufferCount}, dropped ${it.droppedBufferCount}" },
             a?.let { "Audio ${mime(it)} ${it.channelCount} ch ${it.sampleRate} Hz" },
@@ -315,12 +356,57 @@ class PlayerManager(private val context: Context) {
         )
     }
 
+    // #198: live TS rarely states its bitrate: the bytes the player read over the last 10 s (video and sound together).
+    private val readBytes = java.util.concurrent.atomic.AtomicLong()
+    private val readCounter = object : androidx.media3.datasource.TransferListener {
+        override fun onTransferInitializing(source: androidx.media3.datasource.DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) = Unit
+        override fun onTransferStart(source: androidx.media3.datasource.DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) = Unit
+        override fun onBytesTransferred(source: androidx.media3.datasource.DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean, bytes: Int) { readBytes.addAndGet(bytes.toLong()) }
+        override fun onTransferEnd(source: androidx.media3.datasource.DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) = Unit
+    }
+    private val readSamples = ArrayDeque<Pair<Long, Long>>() // (elapsed ms, bytes read), one per stats() call
+    private fun measuredRate(): Long? {
+        val now = android.os.SystemClock.elapsedRealtime()
+        readSamples.addLast(now to readBytes.get())
+        while (readSamples.size > 2 && now - readSamples.first().first > 10_000) readSamples.removeFirst()
+        val (t0, b0) = readSamples.first()
+        return if (now - t0 < 3_000) null else (readSamples.last().second - b0) * 8_000 / (now - t0)
+    }
+
+    /** #198: one of the playing stream's audio or subtitle tracks, for the live player menu. */
+    class TrackChoice(val label: String, val selected: Boolean, val pick: () -> Unit)
+    fun trackChoices(type: Int): List<TrackChoice> = player.currentTracks.groups.filter { it.type == type }.flatMap { g ->
+        (0 until g.length).filter { g.isTrackSupported(it) }.map { i ->
+            val f = g.getTrackFormat(i)
+            val lang = f.language?.takeIf { it != "und" }?.let { java.util.Locale.forLanguageTag(it).displayLanguage.takeIf(String::isNotBlank) ?: it }
+            val ch = f.channelCount.takeIf { type == C.TRACK_TYPE_AUDIO && it > 0 }?.let { n -> when (n) { 1 -> "mono"; 2 -> "stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> "$n ch" } }
+            TrackChoice(listOfNotNull(f.label, lang, ch).distinct().joinToString(" · ").ifEmpty { "${i + 1}" }, g.isTrackSelected(i)) {
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(type, false)
+                    .setOverrideForType(androidx.media3.common.TrackSelectionOverride(g.mediaTrackGroup, i)).build()
+            }
+        }
+    }
+
     // #100: live .ts rarely states its frame rate; the median gap between the first frames' timestamps gives it.
     // 48 frames usually; ms-rounded stamps wait for 120 (2 s at 60 fps), so the rate isn't switched twice.
     private val frameTimes = LongArray(120)
     @Volatile private var frameCount = 0
     @Volatile private var measuredFps: Float? = null
-    private val fpsMeter = androidx.media3.exoplayer.video.VideoFrameMetadataListener { pts, _, _, _ ->
+    @Volatile private var lastFrame: Pair<Long, Long>? = null // (its time in the stream in µs, when it was shown in ns)
+    private var loggedLag: Long? = null
+    /** For Send logs ("the sound is ahead"): how far the picture is behind the player's clock, which follows the sound. On each start and each change. */
+    private fun logSync() {
+        val (pts, shown) = lastFrame ?: return
+        val t = player.currentTimeline
+        if (t.isEmpty || !player.isPlaying) return
+        val inStream = player.currentPosition - t.getPeriod(player.currentPeriodIndex, androidx.media3.common.Timeline.Period()).positionInWindowMs
+        val lag = inStream - (pts / 1000 + (System.nanoTime() - shown) / 1_000_000)
+        if (loggedLag?.let { kotlin.math.abs(it - lag) < 500 } == true) return
+        loggedLag = lag
+        Log.i(TAG, "sync: picture $lag ms behind the sound, sound at $inStream ms ${tail(url)}")
+    }
+    private val fpsMeter = androidx.media3.exoplayer.video.VideoFrameMetadataListener { pts, release, _, _ ->
+        lastFrame = pts to release
         val n = frameCount
         if (n >= frameTimes.size) return@VideoFrameMetadataListener
         frameTimes[n] = pts; frameCount = n + 1
@@ -373,9 +459,9 @@ class PlayerManager(private val context: Context) {
         if (guarded && guard?.invoke { play(url, userAgent, login, vod, drm, guarded = false, startMs) } == true) return
         startAt = startMs
         handler.removeCallbacks(retry)
-        retries = 0
+        retries = 0; waiting = false
         shiftBroken = false
-        audioOnlyRetried = false
+        hlsForm = HlsForm.NONE; hlsTried = false; hlsPlayed = false
         applyDecoder() // a new stream: a pending decoder change takes effect now, before playWhenReady is set on it
         player.playWhenReady = true
         this.vod = vod
@@ -388,12 +474,18 @@ class PlayerManager(private val context: Context) {
         Log.i(TAG, "play ${tail(url)}${if (vod) " (vod)" else ""}${drm?.let { " drm=${it.type}" }.orEmpty()}" +
             if (vod && sideSubs.isNotEmpty()) " + ${sideSubs.size} subtitle files ${sideSubs.joinToString { "${it.language}/${it.mime}" }}" else "")
         start()
-        stall.reset()
+        stall.reset(if (quickHost != null && host(url) == quickHost) QUICK_STALL_MS else START_STALL_MS)
+        frames.reset()
         handler.removeCallbacks(watchdog)
         if (!vod) handler.postDelayed(watchdog, WATCH_MS)
     }
 
     private val stall = StallClock(START_STALL_MS, STALL_MS)
+    /** The provider that last started a channel within [QUICK_MS]. One that does sometimes leaves a request unanswered, and
+     *  asking again plays at once (20 Dec: 15 s lost): it gets [QUICK_STALL_MS] for a new channel's first try. */
+    private var quickHost: String? = null
+    private var startedAt = 0L // of the load under way; 0 once it plays
+    private fun host(u: String?) = u?.let { android.net.Uri.parse(it).host }
     // A live stream can freeze with no error (picture and sound stop); loading it again is what fixed it by hand.
     private val watchdog = object : Runnable {
         override fun run() {
@@ -402,18 +494,40 @@ class PlayerManager(private val context: Context) {
             // Paused for as long as is kept: goes on from there, before the picture's place is dropped.
             if (shift != null && !player.playWhenReady) shiftState()?.let { (behind, most) -> if (behind >= most - 5_000 && most > 60_000) { if (shift is Timeshift) shiftTo(0); player.playWhenReady = true } }
             // IDLE = a retry is pending; not playing = paused on purpose.
-            if (player.playbackState == Player.STATE_IDLE || !player.playWhenReady) return stall.reset()
-            if (stall.update(player.currentPosition, android.os.SystemClock.elapsedRealtime())) {
-                Log.w(TAG, "stalled in ${arrayOf("?", "IDLE", "BUFFERING", "READY", "ENDED")[player.playbackState]}, reloading ${tail(url)}")
+            if (player.playbackState == Player.STATE_IDLE || !player.playWhenReady) { frames.reset(); return stall.reset() }
+            // Only up to what playing again waits for: a full buffer that doesn't play is a freeze.
+            val loaded = if (player.playbackState == Player.STATE_BUFFERING) player.totalBufferedDuration.coerceAtMost(bufferMs(bufferSeconds).second.toLong()) else 0
+            if (stall.update(player.currentPosition, android.os.SystemClock.elapsedRealtime(), loaded)) {
+                Log.w(TAG, "stalled in ${arrayOf("?", "IDLE", "BUFFERING", "READY", "ENDED")[player.playbackState]}, reloading ${tail(url)}: at ${player.currentPosition} ms, ${player.totalBufferedDuration} ms loaded, " +
+                    "${player.currentLiveOffset} ms behind live, loading ${player.isLoading}, sound in ${player.audioDecoderCounters?.queuedInputBufferCount} out ${player.audioDecoderCounters?.renderedOutputBufferCount}, " +
+                    "pictures in ${player.videoDecoderCounters?.queuedInputBufferCount} out ${player.videoDecoderCounters?.renderedOutputBufferCount}, not ready: " +
+                    (0 until player.rendererCount).map(player::getRenderer).filter { it.state != Renderer.STATE_DISABLED && runCatching { !it.isReady }.getOrDefault(true) }.joinToString { it.name })
+                markStale()
+                if (startedAt > 0) quickHost = null // not so quick after all, until it starts a channel quickly again
                 stall.reset() // the reconnect gets the start limit, or a slow provider would be reloaded in a loop
+                start()
+                return
+            }
+            logSync()
+            // A decoder can stop giving pictures while the sound (and so the position) goes on: black or still for good (MediaTek
+            // Google TV Streamer, 18 Dec). Only while it plays video onto a live surface; the start limit covers a slow first frame.
+            val shown = player.videoDecoderCounters?.renderedOutputBufferCount
+            val surface = (view?.videoSurfaceView as? android.view.SurfaceView)?.holder?.surface?.isValid == true
+            if (shown == null || player.videoFormat == null || !surface || player.playbackState != Player.STATE_READY) return frames.reset()
+            // Once this load has shown a picture it has started: a still picture then gets the freeze limit, not the start one.
+            if (frames.update(shown.toLong(), android.os.SystemClock.elapsedRealtime(), started = lastFrame != null)) {
+                Log.w(TAG, "no new picture for ${STALL_MS / 1000} s with sound playing, reloading ${tail(url)}")
+                frames.reset(); stall.reset()
                 start()
             }
         }
     }
+    private val frames = StallClock(START_STALL_MS, STALL_MS)
 
     /** Loads the current [url]; a portal link is resolved first, and dropped if another stream was asked for meanwhile. */
     private fun start() {
         val url = url ?: return
+        startedAt = android.os.SystemClock.elapsedRealtime()
         resolving?.cancel()
         if (!isStalkerLink(url)) return load(url)
         closeShift()
@@ -421,9 +535,12 @@ class PlayerManager(private val context: Context) {
         resolving = scope.launch {
             val real = try { resolveLink(url) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 Log.w(TAG, "link not resolved ${tail(url)}: $e")
+                if (this@PlayerManager.url != url) return@launch
+                val message = e.message ?: context.getString(R.string.live_err_no_stream_link)
+                val error = PlaybackException(message, StreamProblem(message, e), PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+                if (waiting) { if (waitForConnection(error)) return@launch; waiting = false; scheduleRetry(); return@launch }
                 // In a retry the portal may be down with the stream: keep retrying (asking it again) like any lost stream.
-                if (this@PlayerManager.url == url && (retries == 0 || !scheduleRetry()))
-                    fail(e.message ?: context.getString(R.string.live_err_no_stream_link), e, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+                if ((retries == 0 || !scheduleRetry()) && !waitForConnection(error)) fail(message, e, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
                 return@launch
             }
             if (this@PlayerManager.url == url) load(real)
@@ -432,8 +549,10 @@ class PlayerManager(private val context: Context) {
 
     /** [address]: the saved link, or what a portal link resolved to. */
     private fun load(address: String) {
+        lastFrame = null; loggedLag = null
         // Headers on the link (M3U #EXTVLCOPT or Kodi "url|User-Agent=…") win over the playlist's user agent.
-        val req = org.imdtv.iptvtv.data.source.streamRequest(address, userAgent, login)
+        val req = org.imdtv.iptvtv.data.source.streamRequest(if (hlsForm == HlsForm.M3U8_LINK) m3u8Link(address) else address, userAgent, login)
+        val asHls = hlsForm != HlsForm.NONE
         // Some providers send live streams in bursts ~10 s apart: Media3's 8 s default dropped the connection in each gap.
         val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000).setReadTimeoutMs(READ_TIMEOUT_MS)
@@ -443,12 +562,16 @@ class PlayerManager(private val context: Context) {
             return fail((e.uiText(context) ?: e.message!!), e, PlaybackException.ERROR_CODE_DRM_SCHEME_UNSUPPORTED)
         }
         // A live .ts stream reconnects by itself when the provider ends or stalls the connection (LiveTsDataSource).
-        val liveTs = !vod && spec == null && android.net.Uri.parse(req.url).lastPathSegment?.endsWith(".ts", ignoreCase = true) == true
+        val liveTs = !asHls && !vod && spec == null && android.net.Uri.parse(req.url).lastPathSegment?.endsWith(".ts", ignoreCase = true) == true
         closeShift()
+        closeLive()
+        if (!vod) applyDecoder()
+        val last = closing
+        fun afterLast(f: androidx.media3.datasource.DataSource.Factory) = if (last == null) f else androidx.media3.datasource.DataSource.Factory { AfterClose(f.createDataSource(), last) }
         // Stalker portals' usual link (live.php?…&extension=ts) is one too, for live pause only.
-        val shiftTs = liveTs || !vod && spec == null && android.net.Uri.parse(req.url).let { it.isHierarchical && it.getQueryParameter("extension").equals("ts", ignoreCase = true) }
+        val shiftTs = liveTs || !asHls && !vod && spec == null && android.net.Uri.parse(req.url).let { it.isHierarchical && it.getQueryParameter("extension").equals("ts", ignoreCase = true) }
         // Live pause (#79) keeps HLS channels too, through a playlist of its own.
-        val liveHls = !vod && spec == null && androidx.media3.common.util.Util.inferContentType(android.net.Uri.parse(req.url)) == C.CONTENT_TYPE_HLS
+        val liveHls = !vod && spec == null && (asHls || androidx.media3.common.util.Util.inferContentType(android.net.Uri.parse(req.url)) == C.CONTENT_TYPE_HLS)
         val keepBytes = if ((shiftTs || liveHls) && timeshiftMinutes > 0 && !shiftBroken) shiftRoom() else 0L
         if ((shiftTs || liveHls) && timeshiftMinutes > 0 && keepBytes == 0L && !shiftBroken) Log.i(TAG, "live pause: not enough free storage")
         val upstream = when {
@@ -456,33 +579,39 @@ class PlayerManager(private val context: Context) {
                 val meter = androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(context)
                 http.setTransferListener(meter)
                 lateinit var hls: HlsShift
-                hls = HlsShift(newShiftFiles(), http, android.net.Uri.parse(req.url), timeshiftMinutes * 60_000L, keepBytes,
+                hls = HlsShift(newShiftFiles(), afterLast(http), android.net.Uri.parse(req.url), timeshiftMinutes * 60_000L, keepBytes,
                     { meter.bitrateEstimate }, { handler.post { if (shift === hls) { Log.i(TAG, "live pause: not on this stream"); start() } } })
                 shift = hls.start()
                 androidx.media3.datasource.DataSource.Factory { hls.source() }
             }
             keepBytes > 0 -> {
-                val ts = Timeshift(newShiftFiles(), LiveTsDataSource(http.createDataSource(), retries = 8),
+                // #198: the player reads live pause's file, so Stats measures the recording instead.
+                // shortcut: HLS live pause isn't counted (Stats leaves the line out), count HlsShift's reads if asked.
+                val ts = Timeshift(newShiftFiles(), afterLast { LiveTsDataSource(http.createDataSource().apply { addTransferListener(readCounter) }, retries = 8) }.createDataSource(),
                     androidx.media3.datasource.DataSpec(android.net.Uri.parse(req.url)), timeshiftMinutes * 60_000L, keepBytes).start()
                 shift = ts
                 shiftBase = null
                 androidx.media3.datasource.DataSource.Factory { TimeshiftDataSource(ts, shiftFrom) }
             }
-            liveTs -> androidx.media3.datasource.DataSource.Factory { LiveTsDataSource(http.createDataSource()) }
+            liveTs -> afterLast { LiveTsDataSource(http.createDataSource()).also { live = it } }
             // A file on a network share playlist (#27), read with that playlist's login.
             req.url.startsWith("smb://") -> { val l = login
                 androidx.media3.datasource.DataSource.Factory { org.imdtv.iptvtv.recording.SmbDataSource { org.imdtv.iptvtv.recording.SmbSettings("", "", "", l?.username.orEmpty(), l?.password.orEmpty()) } } }
             parallel && vod && spec == null && req.url.startsWith("http") -> androidx.media3.datasource.DataSource.Factory { ParallelDataSource(http, aheadBytes = readAheadBytes) }
-            else -> http
+            else -> afterLast(http)
         }
         // #50: a live .ts whose PMT declares no captions (IPTV restreams drop it) got no caption track; HLS already gets CC1.
-        val factory = if (vod) DefaultMediaSourceFactory(DefaultDataSource.Factory(context, upstream))
-            else DefaultMediaSourceFactory(DefaultDataSource.Factory(context, upstream),
-                androidx.media3.extractor.DefaultExtractorsFactory().setTsSubtitleFormats(LIVE_CAPTIONS))
+        val factory = if (vod) DefaultMediaSourceFactory(DefaultDataSource.Factory(context, upstream).setTransferListener(readCounter))
+            else DefaultMediaSourceFactory(DefaultDataSource.Factory(context, upstream).setTransferListener(readCounter),
+                GuardedExtractors(LIVE_CAPTIONS))
         spec?.let { factory.setDrmSessionManagerProvider(drmSessions(it, http)) }
+        // Its own retry only reads the ended buffer's error again (3 s lost on each refused channel): scheduleRetry() opens a new one.
+        if (shift is Timeshift) factory.setLoadErrorHandlingPolicy(object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy() {
+            override fun getRetryDelayMsFor(info: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo) = C.TIME_UNSET
+        })
         // A stream format with no module in the app (e.g. Smooth Streaming) throws here: report it, don't crash.
         val source = try {
-            factory.createMediaSource(mediaItem(if (shift is HlsShift) "${HlsShift.ROOT}/index.m3u8" else req.url, spec))
+            factory.createMediaSource(mediaItem(if (shift is HlsShift) "${HlsShift.ROOT}/index.m3u8" else req.url, spec, asHls))
         } catch (e: IllegalStateException) {
             Log.w(TAG, "unsupported stream format ${tail(url)}", e)
             return fail(context.getString(R.string.live_err_unsupported_format), e, PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED)
@@ -530,9 +659,16 @@ class PlayerManager(private val context: Context) {
         else -> LocalShiftFiles(java.io.File(localShiftDir(), "${System.nanoTime()}"))
     }
 
+    /** The live .ts connection the player reads without live pause. */
+    @Volatile private var live: LiveTsDataSource? = null
+    /** Closes the last stream's connection; the next stream opens after it ([AfterClose]). */
+    private var closing: Thread? = null
+    /** The player only interrupts its loader, which doesn't end a read blocked in the socket. */
+    private fun closeLive() { live?.let { l -> closing = Thread({ runCatching { l.close() } }, "live-close").apply { isDaemon = true; start() } }; live = null }
+
     private fun closeShift() {
         stopScan()
-        shift?.let { if (it.broken) { Log.w(TAG, "live pause: can't be kept, playing without it"); shiftBroken = true }; it.close() }
+        shift?.let { if (it.broken) { Log.w(TAG, "live pause: can't be kept, playing without it"); shiftBroken = true }; closing = it.close() }
         shift = null; shiftSource = null; shiftBase = null; shiftFrom = 0
     }
 
@@ -559,6 +695,12 @@ class PlayerManager(private val context: Context) {
     }
 
     /** Moves the picture by [ms] (- = back), within what is kept; forward at most to live. */
+    /** #202 Settings › Playback skip steps, ms (0 = the place's own default), and FF/RW stepping in live pause. */
+    var skipForwardMs = 0L
+    var skipBackMs = 0L
+    var mediaKeysSkip = false
+    fun skipMs(dir: Int, default: Long) = (if (dir > 0) skipForwardMs else skipBackMs).takeIf { it > 0 } ?: default
+
     fun shiftBy(ms: Long) {
         stopScan()
         moveBy(ms)
@@ -619,7 +761,7 @@ class PlayerManager(private val context: Context) {
         // Not the very oldest segment: it may be dropped before it is read.
         val oldest = (shift as HlsShift).targetMs
         if (to >= w.defaultPositionMs) player.seekToDefaultPosition() else player.seekTo(to.coerceAtLeast(minOf(oldest, w.defaultPositionMs)))
-        stall.reset()
+        stall.reset(); frames.reset()
         Log.i(TAG, "live pause: ${(shiftState()?.first ?: 0) / 1000} s behind ${tail(url)}")
     }
 
@@ -631,7 +773,7 @@ class PlayerManager(private val context: Context) {
         Log.i(TAG, "live pause: ${(System.currentTimeMillis() - at) / 1000} s behind ${tail(url)}")
         player.setMediaSource((shiftSource ?: return)())
         player.prepare()
-        stall.reset()
+        stall.reset(); frames.reset()
     }
 
     /** Ends the start of the current stream with [message] shown to the user (see [StreamProblem]). */
@@ -642,7 +784,8 @@ class PlayerManager(private val context: Context) {
         _errors.tryEmit(PlaybackException(message, StreamProblem(message, cause), code))
     }
 
-    private fun mediaItem(uri: String, spec: DrmSpec?): MediaItem = MediaItem.Builder().setUri(uri).apply {
+    private fun mediaItem(uri: String, spec: DrmSpec?, asHls: Boolean = false): MediaItem = MediaItem.Builder().setUri(uri).apply {
+        if (asHls) setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
         if (vod && sideSubs.isNotEmpty()) setSubtitleConfigurations(sideSubs.map {
             MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(withLogin(it.url, login))).setMimeType(it.mime)
                 .setLanguage(it.language).setLabel(it.label).build()
@@ -669,11 +812,15 @@ class PlayerManager(private val context: Context) {
     var smbSettings: () -> org.imdtv.iptvtv.recording.SmbSettings = { org.imdtv.iptvtv.recording.SmbSettings("", "", "", "", "") }
 
     /** A recording (file path or smb://) from [startMs]; no guard: it uses no provider connection. */
-    fun playRecording(location: String, startMs: Long) {
+    /** The server recording playing ([url], its headers), so a reload sends them again. */
+    private var serverRecording: Pair<String, Map<String, String>>? = null
+
+    /** A recording: a file here, on the SMB share, or (with [headers]) a Dispatcharr server's http(s) file. */
+    fun playRecording(location: String, startMs: Long, headers: Map<String, String> = emptyMap()) {
         fallback = null; clipMs = 0; channelDelayMs = null
         handler.removeCallbacks(retry)
         resolving?.cancel()
-        retries = 0
+        retries = 0; waiting = false
         applyDecoder()
         player.playWhenReady = true
         this.vod = true
@@ -685,16 +832,25 @@ class PlayerManager(private val context: Context) {
         closeShift()
         resetFormats()
         val smb = location.startsWith("smb://")
-        val factory: androidx.media3.datasource.DataSource.Factory =
-            if (smb) androidx.media3.datasource.DataSource.Factory { org.imdtv.iptvtv.recording.SmbDataSource(smbSettings) } else DefaultDataSource.Factory(context)
-        val uri = if (smb) android.net.Uri.parse(location) else android.net.Uri.fromFile(java.io.File(location))
+        val web = location.startsWith("http://") || location.startsWith("https://")
+        serverRecording = if (web) location to headers else null
+        val factory: androidx.media3.datasource.DataSource.Factory = when {
+            smb -> androidx.media3.datasource.DataSource.Factory { org.imdtv.iptvtv.recording.SmbDataSource(smbSettings) }
+            // No redirects across http/https; the key header is never put in the URL.
+            // shortcut: a same-protocol redirect to another host would still carry the key (Dispatcharr serves the file itself); upgrade to an OkHttp data source with redirects off if it ever redirects.
+            web -> androidx.media3.datasource.DefaultHttpDataSource.Factory().setDefaultRequestProperties(headers).setAllowCrossProtocolRedirects(false)
+            else -> DefaultDataSource.Factory(context)
+        }
+        val uri = if (smb || web) android.net.Uri.parse(location) else android.net.Uri.fromFile(java.io.File(location))
         player.setMediaSource(androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(uri)))
         player.prepare()
         if (startMs > 0) player.seekTo(startMs)
     }
 
     private fun reload(u: String, userAgent: String?, login: Login?, vod: Boolean, drm: Drm?, positionMs: Long?) {
-        if (org.imdtv.iptvtv.recording.isRecordingLocation(u)) playRecording(u, positionMs ?: 0)
+        val server = serverRecording?.takeIf { it.first == u }
+        if (server != null) playRecording(u, positionMs ?: 0, server.second)
+        else if (org.imdtv.iptvtv.recording.isRecordingLocation(u)) playRecording(u, positionMs ?: 0)
         else play(u, userAgent, login, vod, drm, startMs = positionMs ?: 0)
     }
 
@@ -706,16 +862,28 @@ class PlayerManager(private val context: Context) {
         // frame came, and full screen stayed black until a key (2 Dec). A size change asks for that frame.
         view.videoSurfaceView?.addOnLayoutChangeListener { v, l, t, r, b, ol, ot, or, ob -> if (r - l != or - ol || b - t != ob - ot) v.post(v::invalidate) }
         attachedAt = android.os.SystemClock.elapsedRealtime()
-        PlayerView.switchTargetView(player, this.view, view)
+        show(this.view, view)
         this.view?.keepScreenOn = false
         this.view = view
         view.keepScreenOn = player.isPlaying
+    }
+
+    private var moving: MovableSurface? = null
+    private fun show(old: PlayerView?, new: PlayerView) {
+        val target = new.videoSurfaceView as? android.view.SurfaceView
+        if (!MovableSurface.needed || target == null) return PlayerView.switchTargetView(player, old, new)
+        val m = moving ?: MovableSurface().also { moving = it }
+        new.player = KeepsSurface(player)
+        old?.player = null
+        m.moveTo(target)
+        player.setVideoSurface(m.surface) // also when it's the same one: the new view then hears of the picture and opens
     }
 
     fun detach(view: PlayerView) {
         Log.i(TAG, "detach ${view.hashCode()} (current ${this.view?.hashCode()})")
         if (this.view !== view) return
         view.player = null
+        if (moving != null) player.clearVideoSurface()
         view.keepScreenOn = false
         this.view = null
     }
@@ -750,7 +918,9 @@ class PlayerManager(private val context: Context) {
     var beforeStop: () -> Unit = {}
 
     /** #65: a Multi-Watch tile's player goes with its tile. */
-    fun release() { stop(); scope.cancel(); player.release() }
+    fun release() { stop(); scope.cancel(); player.release(); moving?.release(); moving = null; holdGuide(false) }
+    private var holdsGuide = false
+    private fun holdGuide(on: Boolean) { if (on != holdsGuide) { holdsGuide = on; org.imdtv.iptvtv.data.epg.guidePlayer(if (on) 1 else -1) } }
 
     /** #65: the stream [toBackground] saved isn't wanted back (Multi-Watch closed by picking another channel). */
     fun forgetResume() { resume = null }
@@ -762,16 +932,18 @@ class PlayerManager(private val context: Context) {
         handler.removeCallbacks(retry)
         handler.removeCallbacks(watchdog)
         resolving?.cancel()
-        retries = 0
+        retries = 0; waiting = false
         url = null
         resetFormats()
         player.stop()
         player.clearMediaItems()
+        closeLive()
         applyDecoder()
     }
 
     private companion object {
         const val MAX_RETRIES = 3
+        const val WAIT_MS = 5_000L
         /** Longer than the gaps of providers that send in bursts, short enough that a dead stream is retried within the buffer. */
         const val READ_TIMEOUT_MS = 20_000
         const val LIVE_MS = 4_000L
@@ -781,6 +953,9 @@ class PlayerManager(private val context: Context) {
         const val STALL_MS = 5_000L
         /** A stream that never started: longer than a slow provider's connect. */
         const val START_STALL_MS = 12_000L
+        const val QUICK_MS = 3_000L
+        /** Longer than live pause's own retries of a refused channel. */
+        const val QUICK_STALL_MS = 4_000L
         const val TAG = "IptvPlayer"
         /** Last path segment only: Xtream URLs carry the username and password. */
         fun tail(url: String?) = url?.substringBefore('|')?.substringAfterLast('/') // headers may hold tokens too
@@ -811,15 +986,20 @@ fun liveOffParams(base: TrackSelectionParameters): TrackSelectionParameters =
     base.buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
 
 /** True once the playback position hasn't moved for [startMs] (before it first moves) or [playingMs] (after); then it
- *  starts counting again. */
+ *  starts counting again. More loaded (loadedMs) since the last look counts as moving: it's filling its buffer. */
 class StallClock(private val startMs: Long, private val playingMs: Long) {
     private var pos = Long.MIN_VALUE
     private var since = 0L
     private var played = false
-    fun reset() { pos = Long.MIN_VALUE; played = false }
-    fun update(positionMs: Long, nowMs: Long): Boolean {
+    private var loaded = 0L
+    private var startLimit = startMs
+    fun reset(startMs: Long = this.startMs) { pos = Long.MIN_VALUE; played = false; loaded = 0; startLimit = startMs }
+    fun update(positionMs: Long, nowMs: Long, loadedMs: Long = 0, started: Boolean = false): Boolean {
+        val filling = loadedMs > loaded
+        loaded = loadedMs
         if (positionMs != pos) { played = pos != Long.MIN_VALUE; pos = positionMs; since = nowMs; return false }
-        if (nowMs - since < if (played) playingMs else startMs) return false
+        if (filling) { since = nowMs; return false }
+        if (nowMs - since < if (played || started) playingMs else startLimit) return false
         since = nowMs
         return true
     }
@@ -831,8 +1011,11 @@ class StreamProblem(message: String, cause: Throwable? = null) : Exception(messa
 /** The text the player shows for [e]. */
 fun playErrorText(context: Context, e: PlaybackException): String = (e.cause as? StreamProblem)?.message ?: when (e.errorCode) {
     in 6000..6999 -> context.getString(R.string.live_err_drm, e.errorCodeName)
-    else -> e.errorCodeName
+    else -> if (generateSequence<Throwable>(e) { it.cause }.any { it is NotTsException }) context.getString(R.string.live_err_no_video) else e.errorCodeName
 }
+
+/** An Xtream live link's HLS form: "…/123.ts" → "…/123.m3u8", keeping a query or "|headers". */
+internal fun m3u8Link(link: String) = link.replace(Regex("""\.ts(?=$|[?|])""", RegexOption.IGNORE_CASE), ".m3u8")
 
 /**
  * Media3's video renderer with the stream's pixel aspect ratio kept. On Android 11+ Media3 takes the decoder's
@@ -858,6 +1041,9 @@ private class StreamAspectVideoRenderer(
             androidx.media3.exoplayer.DecoderReuseEvaluation(codecInfo.name, oldFormat, newFormat, androidx.media3.exoplayer.DecoderReuseEvaluation.REUSE_RESULT_NO,
                 androidx.media3.exoplayer.DecoderReuseEvaluation.DISCARD_REASON_WORKAROUND)
         else super.canReuseCodec(codecInfo, oldFormat, newFormat)
+    // Amlogic (#169): each new surface (preview <-> full screen) left the decoder a few picture buffers short, until the
+    // picture stopped with the sound still playing. A new surface gets a fresh decoder there instead.
+    override fun codecNeedsSetOutputSurfaceWorkaround(name: String) = name.contains("amlogic", ignoreCase = true) || super.codecNeedsSetOutputSurfaceWorkaround(name)
     private fun decoderSarIsSquare(m: android.media.MediaFormat) =
         m.containsKey(SAR_W) && m.containsKey(SAR_H) && m.getInteger(SAR_W) == m.getInteger(SAR_H)
     private companion object { const val SAR_W = "sar-width"; const val SAR_H = "sar-height" }
@@ -877,6 +1063,3 @@ sealed interface ShiftPlace {
     data class Smb(val settings: org.imdtv.iptvtv.recording.SmbSettings, val box: String) : ShiftPlace
 }
 
-/** A stream with sound and no picture track (a radio channel, or a TS stream whose first programme table left video out). */
-internal fun audioOnly(tracks: Tracks) =
-    tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO } && tracks.groups.none { it.type == C.TRACK_TYPE_VIDEO }

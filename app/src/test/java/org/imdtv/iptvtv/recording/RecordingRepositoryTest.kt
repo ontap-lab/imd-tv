@@ -31,6 +31,7 @@ class RecordingRepositoryTest {
     private val armed = mutableListOf<Long>(); private val disarmed = mutableListOf<Long>()
     private val started = mutableListOf<Long>(); private val stopped = mutableListOf<Long>()
     private var playerStops = 0
+    private var asked = true // false = the limit is unknown until the provider is asked
     private var limitHangs = false; private var startFails = false; private var activeProvider: Long? = 1L
     private var settings = AppSettings(recordingOn = true)
 
@@ -43,7 +44,7 @@ class RecordingRepositoryTest {
 
     private fun TestScope.repo() = RecordingRepository(
         db, settings = { settings }, arm = { armed += it.id }, disarm = { disarmed += it },
-        limitOf = { if (limitHangs) kotlinx.coroutines.awaitCancellation() else limit }, storedLimit = { limit },
+        limitOf = { if (limitHangs) kotlinx.coroutines.awaitCancellation() else { asked = true; limit } }, storedLimit = { limit.takeIf { asked } },
         activeProviderId = { activeProvider },
         startService = { if (startFails) throw IllegalStateException("not allowed"); started += it }, stopService = { stopped += it }, stopPlayer = { playerStops++ },
         watching = { watching }, scope = this, now = { now },
@@ -93,12 +94,23 @@ class RecordingRepositoryTest {
         assertTrue((r.prompt.value as Prompt.Notice).text.startsWith("Scheduled Film"))
     }
 
-    @Test fun scheduleTrimsBackToBack() = runTest {
+    @Test fun scheduleWarnsOfAnOverlapOnAPlaylistNeverAskedForItsLimit() = runTest {
+        val r = repo(); val ch = channel(); limit = 1; asked = false
+        db.channelDao().upsert(listOf(ch.copy(id = 0, remoteId = "2")))
+        val other = db.channelDao().byProvider(ch.providerId).single { it.remoteId == "2" }
+        r.schedule(ch, "BBC One", prog(now + 60 * MIN, now + 90 * MIN))
+        r.schedule(other, "BBC Two", prog(now + 60 * MIN, now + 90 * MIN))
+        assertEquals(org.imdtv.iptvtv.R.string.vod_rec_notice_scheduled_over, (r.prompt.value as Prompt.Notice).res)
+    }
+
+    @Test fun backToBackRecordingsEachKeepTheirWholeProgrammeAndPadding() = runTest {
+        settings = settings.copy(startEarlyMin = 2, endLateMin = 5)
         val r = repo(); val ch = channel()
         r.schedule(ch, "BBC One", prog(now + 60 * MIN, now + 90 * MIN, "A"))
         r.schedule(ch, "BBC One", prog(now + 90 * MIN, now + 120 * MIN, "B"))
         val rows = db.recordingDao().withStatus(RecStatus.SCHEDULED).associateBy { it.title }
-        assertEquals(rows.getValue("B").scheduledStart, rows.getValue("A").scheduledEnd)
+        rows.getValue("A").let { assertEquals(now + 58 * MIN, it.scheduledStart); assertEquals(now + 95 * MIN, it.scheduledEnd) }
+        rows.getValue("B").let { assertEquals(now + 88 * MIN, it.scheduledStart); assertEquals(now + 125 * MIN, it.scheduledEnd) }
     }
 
     @Test fun warnWhileWatchingWithLimitOnePromptsAndKeepWatchingSkips() = runTest {
@@ -185,14 +197,19 @@ class RecordingRepositoryTest {
         only().let { assertEquals(RecStatus.FAILED, it.status); assertEquals("Channel no longer in the playlist", it.statusReason) }
     }
 
-    @Test fun startStopsSameChannelRecordingBackToBack() = runTest {
+    @Test fun startSharesTheConnectionOfARecordingOnTheSameChannel() = runTest {
         val r = repo(); val ch = channel()
         r.schedule(ch, "BBC One", prog(now + 60 * MIN, now + 90 * MIN))
         val b = only()
         r.running.value = mapOf(3L to b.copy(id = 3, status = RecStatus.RECORDING))
         limit = 1
         r.onStart(b.id)
-        assertEquals(listOf(3L), stopped); assertEquals(listOf(b.id), started)
+        assertEquals(emptyList<Long>(), stopped); assertEquals(listOf(b.id), started)
+        // Watching another channel means giving up that one connection: both recordings on it.
+        assertTrue(r.blocksWatching { })
+        (r.prompt.value as Prompt.StopRecordingToWatch).onStop()
+        assertEquals(setOf(3L, b.id), stopped.toSet())
+        r.running.value = emptyMap()
     }
 
     @Test fun cancelDeletesScheduledRowAndAlarms() = runTest {

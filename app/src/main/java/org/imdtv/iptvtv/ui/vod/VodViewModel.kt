@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.transformLatest
 import org.imdtv.iptvtv.data.parental.parentalLocked
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.takeWhile
@@ -25,6 +26,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.imdtv.iptvtv.IptvApp
@@ -47,6 +50,20 @@ data class VodItem(
     /** Its playlist: Continue watching and Favourites show every playlist's. */
     val providerId: Long,
 )
+
+private val TITLE_TAG = Regex("^[\\[(|]?[A-Z0-9+]{2,5}[\\])|]?\\s*[-|:]\\s+")
+private val TITLE_YEAR = Regex("[(\\[]((?:19|20)\\d{2})[)\\]]")
+
+/** The first of each title: the same film from two playlists or categories ("EN - GoodFellas (1990)", "GoodFellas") shows once. Two years known and different = two films. */
+internal fun oncePerTitle(items: List<VodItem>): List<VodItem> {
+    val seen = HashMap<String, MutableList<Int?>>()
+    return items.filter { i ->
+        val title = org.imdtv.iptvtv.data.search.foldForSearch(i.name.replace(TITLE_TAG, "").replace(TITLE_YEAR, " ")).trim()
+        val year = TITLE_YEAR.find(i.name)?.groupValues?.get(1)?.toInt() ?: i.year
+        val years = seen.getOrPut(title) { ArrayList() }
+        (title.isEmpty() || years.none { it == null || year == null || it == year }).also { if (it) years += year }
+    }
+}
 
 /** Movies and series have their own tables, so ids repeat across the two kinds: key per-item caches by both. */
 val VodItem.detailKey get() = kind to id
@@ -121,22 +138,54 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
     private suspend fun continueItems(k: Kind, rows: List<ProgressEntity>): List<VodItem> {
         val recent = System.currentTimeMillis() - 30L * 24 * 3600_000
         return items(k, rows.filter { it.kind == k }.distinctBy { it.itemId } // newest row per movie/series
-            .filter { !it.completed || (k == Kind.SERIES && it.updatedAt > recent) }.map { it.itemId })
+            .filter { !it.completed || (k == Kind.SERIES && it.updatedAt > recent) }.map { it.itemId }).let(::oncePerTitle)
     }
+
+    /** Automatic library and Trending: genre id → item ids, and the trending ids, for this tab's kind (worked out off the main thread). */
+    private data class Auto(val kind: Kind? = null, val genres: Map<Int, List<Long>> = emptyMap(), val trending: List<Long> = emptyList())
+    /** The index only once it is for this tab's kind: just after a tab switch it can still be the other tab's. */
+    private fun autoFor(k: Kind) = auto.value.takeIf { it.kind == k } ?: Auto()
+    private val autoSeen = java.util.concurrent.ConcurrentHashMap<Triple<Long?, Kind, List<Boolean>>, Auto>()
+    private val auto: StateFlow<Auto> = combine(providerId, kind, c.settings.settings.map { listOf(it.vodAutoLibrary, it.vodAutoLibraryAll, it.vodTrending, it.tmdbKey.isNotBlank()) }.distinctUntilChanged(),
+        // While the library fills, at most once a minute.
+        c.autoLibrary.version.sample(60_000).onStart { emit(0) }, c.autoLibrary.trending) { p, k, s, _, tr -> Triple(p, k, s) to tr }
+        .transformLatest { (pks, tr) -> val (p, k, s) = pks; val (library, all, trending, hasKey) = s
+            if (!hasKey || !(library || trending)) { emit(Auto()); return@transformLatest }
+            // Building the index takes seconds on a slow box: the tab's last one shows at once, the fresh one follows.
+            autoSeen[pks]?.let { emit(it) }
+            emit(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                val ids = c.providerRepository.inUse(p, k) // Trending always looks in every playlist in use
+                val series = k == Kind.SERIES
+                val rows = if (series) c.db.seriesDao().titles(ids) else c.db.movieDao().titles(ids)
+                val genres = if (library) genreIndex(if (all) rows else rows.filter { it.providerId == p }, c.db.tmdbTitleDao().all().associateBy { it.key }, series) else emptyMap()
+                Auto(k, genres, if (trending) trendingIds(rows, tr[k].orEmpty(), series) else emptyList()).also { autoSeen[pks] = it }
+            })
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, Auto())
+
+    // Fills the TMDB cache in the background (does nothing without a key, or with both switches off, or while a run goes).
+    init { viewModelScope.launch { val s = c.settings.settings.first(); c.autoLibrary.start(c.background, s.tmdbKey, s.vodAutoLibrary, s.vodTrending) } }
 
     val categories: StateFlow<List<RailCategory>> = combine(providerId, kind) { p, k -> p to k }
         .flatMapLatest { (p, k) ->
             val counts = if (k == Kind.MOVIE) c.db.movieDao().observeCounts(p) else c.db.seriesDao().observeCounts(p)
-            combine(c.db.categoryDao().observeVisible(p, k), counts, categoryStrip, continueWatching) { cats, n, strip, cont ->
+            combine(c.db.categoryDao().observeVisible(p, k), counts, categoryStrip, continueWatching, c.settings.settings.map { it.vodRecentlyAdded }.distinctUntilChanged()) { cats, n, strip, cont, recent ->
                 val byId = n.associate { it.categoryId to it.n }
+                val shown = cats.map { RailCategory(it.cleaned(strip), byId[it.id] ?: 0) }.filter { it.count > 0 }
                 // Continue watching is a category too, so every theme's rows, rails and lists show it first.
-                listOfNotNull(cont.takeIf { it.isNotEmpty() }?.let { RailCategory(CategoryEntity(CONTINUE_ID, p, k, "", app.getString(R.string.vod_continue_watching)), it.size) }) +
-                    cats.map { RailCategory(it.cleaned(strip), byId[it.id] ?: 0) }.filter { it.count > 0 }
-            }
+                listOfNotNull(cont.takeIf { it.isNotEmpty() }?.let { RailCategory(CategoryEntity(CONTINUE_ID, p, k, "", app.getString(R.string.vod_continue_watching)), it.size) },
+                    // #201: the newest titles of every shown category.
+                    shown.takeIf { recent && it.isNotEmpty() }?.let { l -> RailCategory(CategoryEntity(RECENT_ID, p, k, "", app.getString(R.string.vod_recently_added)), minOf(l.sumOf { it.count }, GRID_LIMIT)) }) + shown
+            }.let { base -> combine(base, auto, c.autoLibrary.genreNames) { l, a0, names -> val a = a0.takeIf { it.kind == k } ?: Auto()
+                // Trending, then the genres A–Z, after Continue watching and Recently added.
+                val extra = listOfNotNull(a.trending.takeIf { it.isNotEmpty() }?.let { RailCategory(CategoryEntity(TRENDING_ID, p, k, "", app.getString(R.string.vod_trending)), it.size) }) +
+                    a.genres.mapNotNull { (g, ids) -> names[k]?.get(g)?.let { n -> RailCategory(CategoryEntity(GENRE_BASE - g, p, k, "", n), ids.size) } }.sortedBy { it.category.name }
+                val at = l.indexOfFirst { it.category.id >= 0 }.let { if (it < 0) l.size else it }
+                l.take(at) + extra + l.drop(at)
+            } }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val favourites: StateFlow<List<VodItem>> = combine(providerId, kind) { p, k -> p to k }
-        .flatMapLatest { (p, k) -> c.db.favouriteDao().observeShown(p, k) }
+        .flatMapLatest { (p, k) -> c.settings.settings.map { it.favouritesPerPlaylist }.distinctUntilChanged().flatMapLatest { own -> if (own) c.db.favouriteDao().observe(p, k) else c.db.favouriteDao().observeShown(p, k) } }
         .mapLatest { favs -> items(kind.value, favs.map(FavouriteEntity::itemId)) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -145,7 +194,7 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
 
     /** The rail's sections for the other playlists (this tab's kind on), and which are opened (this session only). */
     val otherPlaylists: StateFlow<List<org.imdtv.iptvtv.data.repo.OtherPlaylist>> =
-        org.imdtv.iptvtv.data.repo.otherPlaylists(c.db, c.providerRepository.activeProviderId, kind)
+        org.imdtv.iptvtv.data.repo.otherPlaylists(c.db, c.providerRepository.activeProviderId, kind, c.settings.settings.map { it.playlistOrder }.distinctUntilChanged())
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList()) // only while a rail shows: counts re-run on every sync write
     val expandedPlaylists = MutableStateFlow<Set<Long>>(emptySet())
     private var pendingGrid: CategoryEntity? = null
@@ -170,7 +219,7 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
     val allOneList: StateFlow<Boolean> = c.settings.settings.map { it.vodAllOneList }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val grid: StateFlow<List<VodItem>> = combine(gridCategory, allOneList, categories) { cat, one, cats -> Triple(cat, one, cats) }
         .flatMapLatest { (cat, one, cats) -> if (cat?.id == CONTINUE_ID) continueWatching else kotlinx.coroutines.flow.flow {
-            emit(cat?.let { inCategory(it.id, GRID_LIMIT) } ?: if (one) inCategories(cats.map { it.category.id } - CONTINUE_ID) else emptyList())
+            emit(cat?.let { inCategory(it.id, GRID_LIMIT) } ?: if (one) inCategories(cats.map { it.category.id }.filter { it >= 0 }) else emptyList())
         } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -181,7 +230,7 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
         val p = provider.value ?: return@vodMatches emptyList()
         // All searches every playlist in use (this one's matches first); a category, only its own playlist.
         if (cat == null) inUse(k).flatMap { c.search.inCategory(it, k, null, q) }
-        else c.search.inCategory(gridCategory.value?.takeIf { it.id == cat }?.providerId ?: p.id, k, cat.takeIf { it != CONTINUE_ID }, q)
+        else c.search.inCategory(gridCategory.value?.takeIf { it.id == cat }?.providerId ?: p.id, k, cat.takeIf { it >= 0 }, q)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private suspend fun inUse(k: Kind): List<Long> = provider.value?.id?.let { c.providerRepository.inUse(it, k) } ?: emptyList()
@@ -196,6 +245,17 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
     data class Reopen(val kind: Kind, val gridId: Long?, val row: Any?, val index: Int, val listIndex: Int, val listOffset: Int)
     var reopen: Reopen? = null
     val details = MutableStateFlow<Map<Pair<Kind, Long>, VodDetail>>(emptyMap())
+    /** Add-ons › TMDB: scores by [detailKey], looked up when a detail page opens. */
+    val tmdb = MutableStateFlow<Map<Pair<Kind, Long>, Double>>(emptyMap())
+
+    fun loadTmdb(item: VodItem) {
+        if (tmdb.value.containsKey(item.detailKey)) return
+        viewModelScope.launch {
+            val s = c.settings.settings.first()
+            if (!s.tmdbOn) return@launch
+            c.tmdb.score(s.tmdbKey, item.kind == Kind.SERIES, item.name, item.year)?.let { tmdb.value += item.detailKey to it }
+        }
+    }
 
     init {
         viewModelScope.launch { clearQueryOnScopeChange(searchScope, query) }
@@ -218,17 +278,20 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
 
     suspend fun inCategory(categoryId: Long, limit: Int = ROW_LIMIT): List<VodItem> {
         if (categoryId == CONTINUE_ID) return continueWatching.value.take(limit)
+        if (categoryId == TRENDING_ID) return items(kind.value, autoFor(kind.value).trending.take(limit))
+        if (categoryId <= GENRE_BASE) return items(kind.value, autoFor(kind.value).genres[(GENRE_BASE - categoryId).toInt()].orEmpty().take(limit))
+        if (categoryId == RECENT_ID) return inCategories(categories.value.map { it.category.id }.filter { it >= 0 }, minOf(limit, GRID_LIMIT), "ADDED")
         val sort = c.settings.settings.first().vodSort.name // Settings › Movies & Series › Sort by
         return if (kind.value == Kind.MOVIE) c.db.movieDao().inCategory(categoryId, limit, sort).map { it.item() }
         else c.db.seriesDao().inCategory(categoryId, limit, sort).map { it.item() }
     }
 
     // shortcut: All as one list covers this playlist only (the rows view adds the other playlists in use); widen if asked.
-    private suspend fun inCategories(ids: List<Long>): List<VodItem> {
+    private suspend fun inCategories(ids: List<Long>, limit: Int = GRID_LIMIT, sort: String? = null): List<VodItem> {
         if (ids.isEmpty()) return emptyList()
-        val sort = c.settings.settings.first().vodSort.name
-        return if (kind.value == Kind.MOVIE) c.db.movieDao().inCategories(ids, GRID_LIMIT, sort).map { it.item() }
-        else c.db.seriesDao().inCategories(ids, GRID_LIMIT, sort).map { it.item() }
+        val by = sort ?: c.settings.settings.first().vodSort.name
+        return if (kind.value == Kind.MOVIE) c.db.movieDao().inCategories(ids, limit, by).map { it.item() }
+        else c.db.seriesDao().inCategories(ids, limit, by).map { it.item() }
     }
 
     private suspend fun items(k: Kind, ids: List<Long>): List<VodItem> {
@@ -372,6 +435,9 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     val parentalOn: StateFlow<Boolean> = c.settings.settings.map { it.parentalOn }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    /** Empty = the provider's name again. */
+    fun renameCategory(cat: CategoryEntity, name: String) { viewModelScope.launch { c.db.categoryDao().setCustomName(cat.id, name.trim().ifEmpty { null }) } }
+
     /** Hold OK on a category in the rail › Enable / Disable Parental Lock; unlocking takes the PIN. */
     fun setParentalLock(cat: CategoryEntity, on: Boolean) {
         viewModelScope.launch { if (on || c.parental.askPin()) c.db.categoryDao().setParentalLock(cat.id, on) }
@@ -404,5 +470,11 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
         const val GRID_LIMIT = 600
         /** The Continue watching pseudo-category (not a row in the category table). */
         const val CONTINUE_ID = -2L
+        /** #201 Recently added pseudo-category. */
+        const val RECENT_ID = -3L
+        /** Trending (TMDB) pseudo-category. */
+        const val TRENDING_ID = -4L
+        /** Automatic library: genre g is the pseudo-category GENRE_BASE - g. */
+        const val GENRE_BASE = -100L
     }
 }

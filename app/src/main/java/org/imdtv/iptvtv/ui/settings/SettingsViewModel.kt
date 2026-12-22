@@ -1,5 +1,6 @@
 package org.imdtv.iptvtv.ui.settings
 
+import org.imdtv.iptvtv.data.repo.inPlaylistOrder
 import org.imdtv.iptvtv.R
 import android.util.Log
 import androidx.room.withTransaction
@@ -64,6 +65,8 @@ data class LanguageRow(val language: String, val countries: List<CountryRow>)
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     private val c = (app as IptvApp).container
+    /** Trending / Automatic library switched on: start filling the TMDB cache now (nothing without a key). */
+    fun startAutoLibrary(s: org.imdtv.iptvtv.data.settings.AppSettings) = c.autoLibrary.start(c.background, s.tmdbKey, s.vodAutoLibrary, s.vodTrending)
     val plex = PlexAddFlow(c, viewModelScope)
     val jellyfin = JellyfinAddFlow(c, viewModelScope)
     val emby = JellyfinAddFlow(c, viewModelScope, emby = true)
@@ -82,6 +85,10 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     // --- Recording (Settings › Playback › Recording) ---
     fun recordingOff() { viewModelScope.launch { c.settings.update { it.copy(recordingOn = false) }; c.recordings.turnOff() } }
     suspend fun recordingFreeBytes(s: AppSettings): Long? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { c.recordingStore(s)?.freeBytes() }
+    /** Browse (Recording › Network share): the server's folder shares, or a share's folders in [folder]. */
+    suspend fun smbShares(s: AppSettings): List<String> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { org.imdtv.iptvtv.recording.listShares(c.smbSettings(s)) }
+    suspend fun smbFolders(s: AppSettings, share: String, folder: String): List<String> =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { org.imdtv.iptvtv.recording.listFolders(c.smbSettings(s), share, folder) }
     suspend fun testShare(s: AppSettings): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { org.imdtv.iptvtv.recording.testShare(c.smbSettings(s)) }
     private fun str(@androidx.annotation.StringRes id: Int, vararg a: Any): String = getApplication<Application>().getString(id, *a)
     fun notice(text: String) { c.recordings.prompt.value = org.imdtv.iptvtv.recording.Prompt.Notice(text) }
@@ -114,7 +121,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- Playlists and TV guide ---
 
-    val providers: StateFlow<List<ProviderEntity>> = c.db.providerDao().observeAll().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val providers: StateFlow<List<ProviderEntity>> = kotlinx.coroutines.flow.combine(c.db.providerDao().observeAll(), c.settings.settings.map { it.playlistOrder }) { l, o -> l.inPlaylistOrder(o) }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     fun sources(providerId: Long): Flow<List<EpgSourceEntity>> = c.db.epgDao().observeSources(providerId)
 
@@ -173,6 +180,14 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** #176: [id] one place up ([by] -1) or down among the playlists (media servers are listed apart, so left out). */
+    fun movePlaylist(id: Long, by: Int) {
+        val ids = providers.value.filter { !it.type.mediaServer }.map { it.id }.toMutableList()
+        val i = ids.indexOf(id); val j = i + by
+        if (i < 0 || j !in ids.indices) return
+        java.util.Collections.swap(ids, i, j)
+        update { it.copy(playlistOrder = ids.joinToString(",")) }
+    }
     fun setEnabled(id: Long, on: Boolean) { viewModelScope.launch { c.db.providerDao().setEnabled(id, on) } }
 
     fun updatePlaylist(id: Long) {
@@ -234,7 +249,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     private val moveLock = kotlinx.coroutines.sync.Mutex()
     fun move(cat: CategoryEntity, delta: Int) = launchFor { p -> moveLock.withLock { categoryRepo.move(p, cat.kind, cat.id, delta) } }
     // --- Sort by (issue #9), as the guide's long-press menu ---
-    private fun strip() = org.imdtv.iptvtv.data.catalogue.channelStrip(nameStrip.value, settings.value.removeNameSymbols)
+    private fun strip() = org.imdtv.iptvtv.data.catalogue.channelStrip(nameStrip.value, settings.value.removeNameSymbols, settings.value.capitaliseNames)
     fun sortOf(e: org.imdtv.iptvtv.data.repo.RailEntry): Flow<org.imdtv.iptvtv.data.db.SortBy> =
         providerId.filterNotNull().flatMapLatest { org.imdtv.iptvtv.data.repo.ChannelSort.observe(c.db, c.settings, it, e) }
     /** [list] in [e]'s Sort by order, as the guide shows it. */
@@ -457,6 +472,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         it.type.name == p.type && when (it.type) {
             org.imdtv.iptvtv.data.db.ProviderType.XTREAM, org.imdtv.iptvtv.data.db.ProviderType.STALKER -> it.url == p.url && !it.username.isNullOrBlank()
             org.imdtv.iptvtv.data.db.ProviderType.M3U -> org.imdtv.iptvtv.data.security.m3uBackupUrl(it.url) == p.url // same playlist, login in its address
+            org.imdtv.iptvtv.data.db.ProviderType.DISPATCHARR -> it.url == p.url // the key is optional
             org.imdtv.iptvtv.data.db.ProviderType.PLEX, org.imdtv.iptvtv.data.db.ProviderType.JELLYFIN, org.imdtv.iptvtv.data.db.ProviderType.STREMIO, org.imdtv.iptvtv.data.db.ProviderType.EMBY, org.imdtv.iptvtv.data.db.ProviderType.SMB -> it.url == p.url && !it.password.isNullOrBlank()
         }
     }
