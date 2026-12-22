@@ -1,4 +1,4 @@
-name: Build debug APK
+name: Build release APK
 
 on:
   push:
@@ -38,10 +38,10 @@ jobs:
           umask 077
           printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/skyhd-signing.jks"
           echo "SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/skyhd-signing.jks" >> "$GITHUB_ENV"
-      - name: Assemble debug APK
+      - name: Assemble release APK
         env:
           SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
-        run: ./gradlew assembleDebug
+        run: ./gradlew assembleRelease
       - name: Verify APK signature
         run: |
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -54,9 +54,9 @@ jobs:
             echo "apksigner not found in Android SDK build-tools." >&2
             exit 1
           fi
-          "$apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk
-      - name: Rename debug APK
-        run: mv app/build/outputs/apk/debug/app-debug.apk SkyHD-IPTV.apk
+          "$apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
+      - name: Rename release APK
+        run: mv app/build/outputs/apk/release/app-release.apk SkyHD-IPTV.apk
       - uses: actions/upload-artifact@v5
         with:
           name: SkyHD-IPTV.apk
