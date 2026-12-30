@@ -36,12 +36,24 @@ android {
     val keystoreProps = File(System.getenv("IPTV_KEYSTORE_PROPERTIES")
         ?: "${System.getProperty("user.home")}/.config/iptv-tv/keystore.properties")
     val releaseKey = if (keystoreProps.isFile) Properties().apply { keystoreProps.inputStream().use(::load) } else null
+    val signingKeystorePath = System.getenv("SIGNING_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
     signingConfigs {
         if (releaseKey != null) create("release") {
             storeFile = file(releaseKey.getProperty("storeFile"))
             storePassword = releaseKey.getProperty("storePassword")
             keyAlias = releaseKey.getProperty("keyAlias")
             keyPassword = releaseKey.getProperty("keyPassword")
+        }
+        if (signingKeystorePath != null) {
+            val signingKeystorePassword = System.getenv("SIGNING_KEYSTORE_PASSWORD")
+                ?.takeIf { it.isNotBlank() }
+                ?: error("SIGNING_KEYSTORE_PASSWORD is required when SIGNING_KEYSTORE_PATH is set.")
+            create("skyhd") {
+                storeFile = file(signingKeystorePath)
+                storePassword = signingKeystorePassword
+                keyAlias = "skyhd"
+                keyPassword = signingKeystorePassword
+            }
         }
     }
 
